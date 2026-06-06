@@ -1,0 +1,28 @@
+[33mcommit 68b0f6886be5e78a1fd8bb8b2eaa65642ab4df3e[m
+Author: Stephen Bantu <bamkolwe2@gmail.com>
+Date:   Sat Jun 6 14:05:45 2026 +0300
+
+    Initial commit
+
+.gitignore
+Main_b2k.py
+db_config''''.ini
+db_config''.ini
+db_config...ini
+db_config.ini
+db_connection_b2k.py
+desktop.ini
+hash_password_and_update.py
+init_b2k.py
+init_b2k.pyproj
+login_window.py
+models/Monthly_postings.py
+models/loans_b2k.py
+models/member.py
+models/next_of_kin.py
+models/repayment_strategies.py
+models/settings_b2k.py
+models/statements_b2k.py
+models/users.py
+sacco_selection.py
+shorcuts.txt

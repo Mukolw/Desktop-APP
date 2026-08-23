@@ -3,11 +3,13 @@ import os, sys, shutil, pymysql, configparser
 from pymysql.cursors import DictCursor
 from pathlib import Path
 
+
 # ------------------ App Data ------------------
 def get_app_data_dir():
     base = Path(os.getenv("APPDATA")) / "B2K_Sacco"
     base.mkdir(parents=True, exist_ok=True)
     return base
+
 
 DB_FOLDER = get_app_data_dir() / "databases"
 DB_FOLDER.mkdir(parents=True, exist_ok=True)
@@ -24,85 +26,75 @@ def get_current_database():
     return _current_database
 
 
-'''def get_master_connection():
-    """Connect to master database (b2k_master)."""
+def load_base_db_config():
+    """Returns base database credentials from INI configuration as a dictionary."""
+    cfg = get_db_config()
+    return {
+        "host": cfg["localhost"],
+        "user": cfg["bantu"],
+        "password": cfg["bantu"],
+        "port": int(cfg["3306"]),
+        "charset": "utf8mb4",
+        "connect_timeout": 10,
+    }
+
+
+def get_base_db():
+    """Returns a PyMySQL server connection without selecting a specific database.
+
+    Useful for administrative tasks like checking server status or creating databases.
+    """
+    config = load_base_db_config()
     return pymysql.connect(
-        #host="localhost",
-        host="192.168.0.100",
-        user="b2k_user", 
-        #user="root",
-        password="bantu",
-        database="b2k_master",
-        charset="utf8mb4",
+        **config,
         cursorclass=pymysql.cursors.DictCursor,
-        connect_timeout=10
-    )
-    return conn
-
-
-def get_connection(db=None):
-    database = db if db else _current_database
-    """Connect to selected SACCO database."""
-    if not database:
-        raise Exception("No SACCO database selected.")
-
-    return pymysql.connect(
-        #host="localhost",
-        host="192.168.0.100",
-        user="b2k_user", 
-        #user="root",
-        password="bantu",
-        database=database,
-        charset="utf8mb4",
-        cursorclass=pymysql.cursors.DictCursor,
-        connect_timeout=10
     )
 
-    return conn'''
 
 def get_db_config():
     """Reads the IP and credentials from an external file."""
     config = configparser.ConfigParser()
-    
+
     # Get the path where the app is running (works for PyInstaller too)
-    if getattr(sys, 'frozen', False):
+    if getattr(sys, "frozen", False):
         base_path = os.path.dirname(sys.executable)
     else:
         base_path = os.path.dirname(os.path.abspath(__file__))
-    
-    config_path = os.path.join(base_path, 'db_config.ini')
-    
+
+    config_path = os.path.join(base_path, "db_config.ini")
+
     # Create a default file if it doesn't exist
     if not os.path.exists(config_path):
-        config['mysql'] = {
-            'host': 'nn', # Try using the Computer Name here!
-            'user': 'b2k_user',
-            'password': 'bantu',
-            'port': '3306'
+        config["mysql"] = {
+            "host": "nn",  # Try using the Computer Name here!
+            "user": "b2k_user",
+            "password": "bantu",
+            "port": "3306",
         }
-        with open(config_path, 'w') as f:
+        with open(config_path, "w") as f:
             config.write(f)
-            
+
     config.read(config_path)
-    return config['mysql']
+    return config["mysql"]
+
 
 def get_master_connection(db=None):
-    
 
     # Get settings from the INI file
     cfg = get_db_config()
 
     return pymysql.connect(
-        host=cfg['host'],           # Now dynamic!
-        user=cfg['user'],
-        password=cfg['password'],
-        port=int(cfg['port']),
-        database='b2k_master',
+        host=cfg["host"],  # Now dynamic!
+        user=cfg["user"],
+        password=cfg["password"],
+        port=int(cfg["port"]),
+        database="b2k_master",
         charset="utf8mb4",
         cursorclass=pymysql.cursors.DictCursor,
-        connect_timeout=10
+        connect_timeout=10,
     )
-    #return conn
+    # return conn
+
 
 def get_connection(db=None):
     database = db if db else _current_database
@@ -113,16 +105,16 @@ def get_connection(db=None):
     cfg = get_db_config()
     print("Connected DB:", database)
     return pymysql.connect(
-        host=cfg['host'],           # Now dynamic!
-        user=cfg['user'],
-        password=cfg['password'],
-        port=int(cfg['port']),
+        host=cfg["host"],  # Now dynamic!
+        user=cfg["user"],
+        password=cfg["password"],
+        port=int(cfg["port"]),
         database=database,
         charset="utf8mb4",
         cursorclass=pymysql.cursors.DictCursor,
-        connect_timeout=10
+        connect_timeout=10,
     )
-    #return conn
+    # return conn
 
 
 def initialize_master_database():
@@ -130,7 +122,6 @@ def initialize_master_database():
     cur = conn.cursor()
 
     queries = [
-
         """
         CREATE TABLE IF NOT EXISTS saccos (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -141,7 +132,6 @@ def initialize_master_database():
             min_share DECIMAL(10,2) NOT NULL DEFAULT 2000.00
         );
         """,
-
         """
         CREATE TABLE IF NOT EXISTS permissions (
             perm_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -151,7 +141,6 @@ def initialize_master_database():
             category VARCHAR(50)
         );
         """,
-
         """
         CREATE TABLE IF NOT EXISTS group_s (
             group_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -160,7 +149,6 @@ def initialize_master_database():
             edit_database TINYINT(1) DEFAULT 0
         );
         """,
-
         """
         CREATE TABLE IF NOT EXISTS users (
             user_id VARCHAR(50) NOT NULL PRIMARY KEY,
@@ -178,7 +166,6 @@ def initialize_master_database():
             FOREIGN KEY (group_id) REFERENCES group_s(group_id)
         );
         """,
-
         """
         CREATE TABLE IF NOT EXISTS group_permissions (
             group_id INT,
@@ -188,7 +175,7 @@ def initialize_master_database():
             FOREIGN KEY (group_id) REFERENCES group_s(group_id) ON DELETE CASCADE,
             FOREIGN KEY (perm_id) REFERENCES permissions(perm_id) ON DELETE CASCADE
         );
-        """
+        """,
     ]
 
     for i, query in enumerate(queries):
@@ -203,15 +190,13 @@ def initialize_master_database():
     conn.close()
 
 
-
 def initialize_database(conn):
-    #conn = get_connection()
+    # conn = get_connection()
     cur = conn.cursor()
 
     queries = [
-
-    # ------------------ BANKS ------------------
-    """
+        # ------------------ BANKS ------------------
+        """
     CREATE TABLE IF NOT EXISTS banks (
         Bank_id INT AUTO_INCREMENT,
         Bank_Code VARCHAR(45) ,
@@ -219,9 +204,8 @@ def initialize_database(conn):
         PRIMARY KEY (Bank_id)
     ) ENGINE=InnoDB;
     """,
-
-    # ------------------ COMPANIES ------------------
-    """
+        # ------------------ COMPANIES ------------------
+        """
     CREATE TABLE IF NOT EXISTS companies (
         no INT AUTO_INCREMENT,
         comp_name VARCHAR(255),
@@ -230,7 +214,7 @@ def initialize_database(conn):
         UNIQUE KEY comp_name (comp_name)
     ) ;
     """,
-    """
+        """
     CREATE TABLE loan_reversal_log (
         id INT AUTO_INCREMENT PRIMARY KEY,       
         Loan_no VARCHAR(50) NOT NULL,            
@@ -239,8 +223,8 @@ def initialize_database(conn):
         reversed_on DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP  
     );
     """,
-    # ------------------ LEDGERS ------------------
-    """
+        # ------------------ LEDGERS ------------------
+        """
     CREATE TABLE IF NOT EXISTS ledgers (
         ledger_id INT AUTO_INCREMENT,
         ledger_code INT,
@@ -254,9 +238,8 @@ def initialize_database(conn):
         UNIQUE KEY ledger_code_UNIQUE (ledger_code)
     ) ENGINE=InnoDB;
     """,
-
-    # ------------------ MEMBER INFO ------------------
-    """
+        # ------------------ MEMBER INFO ------------------
+        """
     CREATE TABLE IF NOT EXISTS memberinfo (
         sno VARCHAR(10) NOT NULL,
         name VARCHAR(100) NOT NULL,
@@ -278,9 +261,8 @@ def initialize_database(conn):
         PRIMARY KEY (sno)
     ) ENGINE=InnoDB;
     """,
-
-    # ------------------ NEXT OF KIN ------------------
-    """
+        # ------------------ NEXT OF KIN ------------------
+        """
     CREATE TABLE IF NOT EXISTS next_of_kin (
         kin_id INT AUTO_INCREMENT,
         sno VARCHAR(10),
@@ -298,13 +280,8 @@ def initialize_database(conn):
             ON DELETE CASCADE
     ) ;
     """,
-
-    
-
-    
-
-    # ------------------ SACCO DETAILS ------------------
-    """
+        # ------------------ SACCO DETAILS ------------------
+        """
     CREATE TABLE IF NOT EXISTS sacco_details (
         name VARCHAR(150),
         address VARCHAR(250),
@@ -317,9 +294,8 @@ def initialize_database(conn):
         Contr_Multiplier DECIMAL(10,2) DEFAULT 3.00
     ) ;
     """,
-
-    # ------------------ LOAN TYPES ------------------
-    """
+        # ------------------ LOAN TYPES ------------------
+        """
     CREATE TABLE IF NOT EXISTS loan_types (
         id INT AUTO_INCREMENT,
         loan_type VARCHAR(100) NOT NULL,
@@ -327,18 +303,16 @@ def initialize_database(conn):
         PRIMARY KEY (id)
     ) ;
     """,
-
-    # ------------------ LOAN SEQUENCE ------------------
-    """
+        # ------------------ LOAN SEQUENCE ------------------
+        """
     CREATE TABLE IF NOT EXISTS loan_sequence (
         id TINYINT NOT NULL,
         last_val BIGINT NOT NULL,
         PRIMARY KEY (id)
     ) ;
     """,
-
-    # ------------------ JOURNALS ------------------
-    """
+        # ------------------ JOURNALS ------------------
+        """
     CREATE TABLE IF NOT EXISTS journals (
         journal_id INT AUTO_INCREMENT,
         journal_code VARCHAR(20) NOT NULL,
@@ -350,9 +324,8 @@ def initialize_database(conn):
         UNIQUE KEY journal_code (journal_code)
     ) ENGINE=InnoDB;
     """,
-
-    # ------------------ JOURNAL ENTRIES ------------------
-    """
+        # ------------------ JOURNAL ENTRIES ------------------
+        """
     CREATE TABLE IF NOT EXISTS journal_entries (
         entry_id INT AUTO_INCREMENT,
         journal_id INT NOT NULL,
@@ -373,9 +346,8 @@ def initialize_database(conn):
             FOREIGN KEY (ledger_id) REFERENCES ledgers (ledger_id)
     ) ;
     """,
-
-    # ------------------ CASHBOOK ------------------
-    """
+        # ------------------ CASHBOOK ------------------
+        """
     CREATE TABLE IF NOT EXISTS cashbook (
         trans_id BIGINT AUTO_INCREMENT,
         tx_date DATE,
@@ -398,8 +370,8 @@ def initialize_database(conn):
     
 
     """,
-    # ------------------CONTRIBUTIONS----------------------
-    """
+        # ------------------CONTRIBUTIONS----------------------
+        """
     
     CREATE TABLE IF NOT EXISTS contributions (
       trans_no VARCHAR(50) NOT NULL PRIMARY KEY,
@@ -416,8 +388,8 @@ def initialize_database(conn):
       FOREIGN KEY (sno) REFERENCES memberinfo(sno)
     )ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     """,
-    # ------------------MEMBER LOANS----------------------
-    """
+        # ------------------MEMBER LOANS----------------------
+        """
     CREATE TABLE IF NOT EXISTS member_loans (
         Loan_no VARCHAR(50),
         Description VARCHAR(255) DEFAULT 'Loan',
@@ -446,9 +418,8 @@ def initialize_database(conn):
         FOREIGN KEY (SNo) REFERENCES memberinfo(sno) 
     )ENGINE=InnoDB;
     """,
-
-    #-------------------GUARANTORS-------------------
-    """
+        # -------------------GUARANTORS-------------------
+        """
     CREATE TABLE IF NOT EXISTS loan_guarantor (
         g_id INT AUTO_INCREMENT PRIMARY KEY,
         Dated TIMESTAMP DEFAULT NULL,
@@ -461,7 +432,7 @@ def initialize_database(conn):
         FOREIGN KEY (Guarantor_SNo) REFERENCES memberinfo(sno) ON DELETE CASCADE ON UPDATE CASCADE
     )
     """,
-    """
+        """
     CREATE TABLE IF NOT EXISTS loan_repayment (
         repayment_id VARCHAR(50) NOT NULL PRIMARY KEY,
         category VARCHAR(50) DEFAULT NULL,
@@ -481,9 +452,19 @@ def initialize_database(conn):
         FOREIGN KEY (Loan_no) REFERENCES member_loans(Loan_no) ,
         FOREIGN KEY (SNo) REFERENCES memberinfo(sno)
     )
-    """
-    
-
+    """,
+        """
+    CREATE TABLE member_accounts (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        member_sno VARCHAR(20) UNIQUE,
+        username VARCHAR(100) UNIQUE,
+        password_hash VARCHAR(255),
+        active BOOLEAN DEFAULT TRUE,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        last_login DATETIME NULL,
+        FOREIGN KEY (member_sno) REFERENCES memberinfo(sno)
+    );
+    """,
     ]
 
     for i, query in enumerate(queries):
@@ -495,4 +476,3 @@ def initialize_database(conn):
 
     conn.commit()
     cur.close()
-    

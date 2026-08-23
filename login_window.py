@@ -1,17 +1,24 @@
-
 # login_window.py
 from PyQt5.QtWidgets import (
-    QDialog, QVBoxLayout, QLabel, QLineEdit, QPushButton,
-    QHBoxLayout, QComboBox, QMessageBox, QFormLayout,QWidget
-
+    QDialog,
+    QVBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QHBoxLayout,
+    QComboBox,
+    QMessageBox,
+    QFormLayout,
+    QWidget,
 )
-from PyQt5.QtGui import QFont,QIcon,QPixmap
+from PyQt5.QtGui import QFont, QIcon, QPixmap
 from PyQt5.QtCore import Qt
 import os, pymysql, sys, bcrypt
 
-from PyQt5.QtCore import Qt,QTimer
-from db_connection_b2k import get_master_connection, initialize_database # type: ignore
-from models.users import UserDatabase
+from PyQt5.QtCore import Qt, QTimer
+from db_connection_b2k import get_master_connection, initialize_database  # type: ignore
+from ui.users.users_page import UserDatabase
+
 
 def resource_path(relative_path):
     """Get absolute path to resource (works in dev and PyInstaller exe)"""
@@ -19,24 +26,24 @@ def resource_path(relative_path):
         base_path = sys._MEIPASS
     except AttributeError:
         base_path = os.path.abspath(".")
-        
+
     return os.path.join(base_path, relative_path)
+
 
 class LoginWindow(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        #will be needed later for password verification and user management 
-        #self.db = UserDatabase()
+        # will be needed later for password verification and user management
+        # self.db = UserDatabase()
 
         font = QFont("Segoe UI", 10)
         self.setFont(font)
-        
-        
+
         self.setWindowTitle("User Login")
         self.setFixedSize(500, 300)
-        self.setWindowIcon(QIcon(resource_path('icons/sacc.ico')))
-        self.setup_ui() 
+        self.setWindowIcon(QIcon(resource_path("icons/sacc.ico")))
+        self.setup_ui()
 
     def setup_ui(self):
         main_layout = QHBoxLayout(self)
@@ -57,7 +64,6 @@ class LoginWindow(QDialog):
         right_layout = QVBoxLayout(right_widget)
         right_layout.setSpacing(15)
 
-        
         # -------- Title --------
         title = QLabel("SYSTEM LOGIN")
         title.setAlignment(Qt.AlignCenter)
@@ -95,7 +101,7 @@ class LoginWindow(QDialog):
         """)
 
         form_layout.addRow("Username:", self.username_input)
-        #form_layout.addRow("Password:", self.password_input)
+        # form_layout.addRow("Password:", self.password_input)
         pwd_layout = QHBoxLayout()
         pwd_layout.setSpacing(5)
 
@@ -110,7 +116,7 @@ class LoginWindow(QDialog):
         btn_layout = QHBoxLayout()
 
         self.login_btn = QPushButton("🔐 Login")
-        self.login_btn.setObjectName("login") 
+        self.login_btn.setObjectName("login")
         self.cancel_btn = QPushButton("❌ Cancel")
         self.cancel_btn.setObjectName("cancel")
 
@@ -199,6 +205,7 @@ class LoginWindow(QDialog):
         toast.show()
 
         QTimer.singleShot(duration, toast.close)'''
+
     def toggle_password_visibility(self):
         if self.toggle_pwd_btn.isChecked():
             self.password_input.setEchoMode(QLineEdit.Normal)
@@ -214,20 +221,25 @@ class LoginWindow(QDialog):
 
         # --- Basic validation ---
         if not uname or not pwd:
-            QMessageBox.warning(self, "Missing Info", "Please enter username and password.")
+            QMessageBox.warning(
+                self, "Missing Info", "Please enter username and password."
+            )
             return
 
-        #conn = get_connection()
+        # conn = get_connection()
         conn = get_master_connection()
 
         try:
             with conn.cursor() as cur:
 
                 # --- Check user record ---
-                cur.execute("""
+                cur.execute(
+                    """
                     SELECT user_id, username, password_hash, group_id, status, must_change_pwd
                     FROM users WHERE username=%s
-                """, (uname,))   # <-- comma required for tuple
+                """,
+                    (uname,),
+                )  # <-- comma required for tuple
 
                 user = cur.fetchone()
 
@@ -236,14 +248,16 @@ class LoginWindow(QDialog):
                     return
 
                 if user["status"].lower() != "active":
-                    QMessageBox.warning(self, "Inactive User", "This user account is inactive.")
+                    QMessageBox.warning(
+                        self, "Inactive User", "This user account is inactive."
+                    )
                     return
 
                 # --- Verify password ---
                 if not bcrypt.checkpw(pwd.encode(), user["password_hash"].encode()):
                     QMessageBox.warning(self, "Login Failed", "Incorrect password.")
                     return
-                
+
                 # --- Check if user must change password ---
                 if user.get("must_change_pwd", 0) == 1:
                     changed = self.prompt_change_password(user["user_id"])
@@ -252,21 +266,28 @@ class LoginWindow(QDialog):
                         return  # block login until password is changed
 
                 # --- Load group permissions automatically ---
-                cur.execute("""
+                cur.execute(
+                    """
                     SELECT gp.*, p.perm_name
                     FROM group_permissions gp
                     JOIN permissions p ON gp.perm_id = p.perm_id
                     WHERE gp.group_id = %s
-                """, (user["group_id"],))  # pass the integer ID
+                """,
+                    (user["group_id"],),
+                )  # pass the integer ID
 
                 group_perms = cur.fetchall()
 
                 if not group_perms:
-                    QMessageBox.warning(self, "Error", "User group permissions not found.")
+                    QMessageBox.warning(
+                        self, "Error", "User group permissions not found."
+                    )
                     return
 
                 # Convert to a dictionary for easy access
-                permissions = {row['perm_name']: bool(row['allowed']) for row in group_perms}
+                permissions = {
+                    row["perm_name"]: bool(row["allowed"]) for row in group_perms
+                }
 
                 # Store in session
                 self.logged_in_user = {
@@ -274,16 +295,17 @@ class LoginWindow(QDialog):
                     "username": user["username"],
                     "group_id": user["group_id"],
                     "status": user["status"],
-                    "permissions": permissions
+                    "permissions": permissions,
                 }
-            
-            from init_b2k import MainWindow
+
+            from main_page import MainWindow
+
             main_window = MainWindow(current_user=self.logged_in_user)
-            #main_window.show()
+            # main_window.show()
             self.close()  # close the login window
 
-            #QMessageBox.information(self, "Welcome", f"Welcome {user['username']}!")
-            #self.show_welcome_toast(user['username'], duration=2000)
+            # QMessageBox.information(self, "Welcome", f"Welcome {user['username']}!")
+            # self.show_welcome_toast(user['username'], duration=2000)
             self.accept()
 
         except Exception as e:
@@ -294,19 +316,17 @@ class LoginWindow(QDialog):
 
     def prompt_change_password(self, user_id):
         """Open password change dialog and return True if successful."""
-        dialog = ChangePasswordDialog(user_id,  self)
+        dialog = ChangePasswordDialog(user_id, self)
         result = dialog.exec_()
         # exec_() returns QDialog.Accepted if user successfully changed password
         return result == QDialog.Accepted
-    
-  
 
-    
+
 class ChangePasswordDialog(QDialog):
-    def __init__(self, user_id,  parent=None):
+    def __init__(self, user_id, parent=None):
         super().__init__(parent)
         self.user_id = user_id
-        
+
         self.setWindowTitle("Change Password")
         self.setFixedSize(300, 200)
         self.setup_ui()
@@ -378,11 +398,14 @@ class ChangePasswordDialog(QDialog):
         try:
             hashed_pwd = bcrypt.hashpw(new_pwd.encode(), bcrypt.gensalt()).decode()
             with conn.cursor() as cur:
-                cur.execute("""
+                cur.execute(
+                    """
                     UPDATE users
                     SET password_hash=%s, must_change_pwd=0, updated_at=NOW()
                     WHERE user_id=%s
-                """, (hashed_pwd, self.user_id))
+                """,
+                    (hashed_pwd, self.user_id),
+                )
                 conn.commit()
             QMessageBox.information(self, "Success", "Password changed successfully.")
             self.accept()  # closes dialog with QDialog.Accepted

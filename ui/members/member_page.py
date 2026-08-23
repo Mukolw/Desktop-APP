@@ -1,29 +1,46 @@
 import pymysql, re, os, sys, pandas as pd, traceback
 from PyQt5.QtCore import QDate, Qt, QRegExp, QTimer, pyqtSignal, QThread
-from PyQt5.QtWidgets import (QLineEdit,QFileDialog,QApplication,QMdiSubWindow, 
-                             QComboBox, QDialog, QWidget, QHeaderView, QTableWidget,
-                            QTableWidgetItem, QGridLayout, QVBoxLayout, QGroupBox,
-                           QHBoxLayout, QFormLayout,QDateEdit,QLabel,QMessageBox,
-                           QPushButton,QDialog,QHeaderView)
-from PyQt5.QtGui import QRegExpValidator, QDoubleValidator,QIcon
-from db_connection_b2k import get_connection ,get_current_database,get_master_connection
+from PyQt5.QtWidgets import (
+    QLineEdit,
+    QFileDialog,
+    QApplication,
+    QMdiSubWindow,
+    QComboBox,
+    QDialog,
+    QWidget,
+    QHeaderView,
+    QTableWidget,
+    QTableWidgetItem,
+    QGridLayout,
+    QVBoxLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QFormLayout,
+    QDateEdit,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QDialog,
+    QHeaderView,
+)
+from PyQt5.QtGui import QRegExpValidator, QDoubleValidator, QIcon
+from db_connection_b2k import (
+    get_connection,
+    get_current_database,
+    get_master_connection,
+)
 from datetime import date
 
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 
-from .users import CompaniesWindow  # adjust import path as needed
-from typing import List, Dict, Tuple, Union, Optional
+from services.member_service import MemberService
+from ui.ledger.companies_page import CompaniesWindow  # adjust import path as needed
+from typing import List, Dict
+from ui.resources import resource_path
 
 COMPANY_CACHE = None
 
-def resource_path(relative_path):
-    """Get absolute path to resource (works in dev and PyInstaller exe)"""
-    try:
-        base_path = sys._MEIPASS
-    except AttributeError:
-        base_path = os.path.abspath(".")
-        
-    return os.path.join(base_path, relative_path) 
+
 class CompanyWorker(QThread):
     finished = pyqtSignal(list)
 
@@ -36,6 +53,8 @@ class CompanyWorker(QThread):
                 self.finished.emit(rows)
         finally:
             conn.close()
+
+
 class MembersTableWorker(QThread):
     finished = pyqtSignal(list)
 
@@ -65,12 +84,15 @@ class MemberSearchWorker(QThread):
         conn = get_connection()
         try:
             with conn.cursor() as cursor:
-                cursor.execute("""
+                cursor.execute(
+                    """
                     SELECT sno, name, national_id, phone, email,
                            company_name, status
                     FROM memberinfo
                     WHERE sno LIKE %s OR name LIKE %s OR national_id LIKE %s
-                """, (f"%{self.keyword}%", f"%{self.keyword}%", f"%{self.keyword}%"))
+                """,
+                    (f"%{self.keyword}%", f"%{self.keyword}%", f"%{self.keyword}%"),
+                )
 
                 rows = cursor.fetchall()
                 self.finished.emit(list(rows))
@@ -82,9 +104,9 @@ class RegisterNewMemberDialog(QDialog):
     def __init__(self, parent=None, current_user=None):
         super().__init__(parent)
         self.current_user = current_user
-        self.edit_mode = False 
+        self.edit_mode = False
         self.setWindowTitle("Register a New Member")
-        self.setWindowIcon(QIcon(resource_path('icons/sacc.ico')))
+        self.setWindowIcon(QIcon(resource_path("icons/sacc.ico")))
         # self.resize(700, 350)
         self.setup_ui()
         QTimer.singleShot(0, self.load_companies)
@@ -99,19 +121,27 @@ class RegisterNewMemberDialog(QDialog):
         member_box = QGroupBox("Member Details")
         member_form = QFormLayout()
 
-        
         self.name_input = QLineEdit()
-        self.name_input.setValidator(QRegExpValidator(QRegExp("^[A-Za-z ]+$")))  # Only letters & spaces
+        self.name_input.setValidator(
+            QRegExpValidator(QRegExp("^[A-Za-z ]+$"))
+        )  # Only letters & spaces
 
         self.national_id_input = QLineEdit()
-        self.national_id_input.setValidator(QRegExpValidator(QRegExp("^[0-9]{8}$")))  # Up to 12 digits
+        self.national_id_input.setValidator(
+            QRegExpValidator(QRegExp("^[0-9]{8}$"))
+        )  # Up to 12 digits
 
         self.phone_input = QLineEdit()
-        self.phone_input.setValidator(QRegExpValidator(QRegExp("^[0-9]{10}$")))  # Exactly 10 digits
+        self.phone_input.setValidator(
+            QRegExpValidator(QRegExp("^[0-9]{10}$"))
+        )  # Exactly 10 digits
 
         self.email_input = QLineEdit()
-        self.email_input.setValidator(QRegExpValidator(
-            QRegExp(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")))  # Basic email regex
+        self.email_input.setValidator(
+            QRegExpValidator(
+                QRegExp(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+            )
+        )  # Basic email regex
         member_form.addRow("Name:", self.name_input)
         member_form.addRow("National ID:", self.national_id_input)
         member_form.addRow("Phone:", self.phone_input)
@@ -126,12 +156,12 @@ class RegisterNewMemberDialog(QDialog):
         self.membership_combo = QComboBox()
         self.membership_combo.addItems(["Member", "Non_Member", "Closed"])
         self.membership_combo.currentTextChanged.connect(self.on_membership_change)
-        
-
 
         # Payroll
         self.payroll_input = QLineEdit()
-        self.payroll_input.setValidator(QRegExpValidator(QRegExp("^[0-9]{1,5}$"))) #Upto 5 digits
+        self.payroll_input.setValidator(
+            QRegExpValidator(QRegExp("^[0-9]{1,5}$"))
+        )  # Upto 5 digits
 
         # Date (default today)
         self.account_date = QDateEdit()
@@ -141,7 +171,9 @@ class RegisterNewMemberDialog(QDialog):
 
         # Monthly Contribution
         self.monthly_contrib_input = QLineEdit()
-        self.monthly_contrib_input.setValidator(QDoubleValidator(0.0, 1000000.0, 2))  # Amount up to 1,000,000.00
+        self.monthly_contrib_input.setValidator(
+            QDoubleValidator(0.0, 1000000.0, 2)
+        )  # Amount up to 1,000,000.00
         self.monthly_contrib_input.setPlaceholderText("Enter Amount")
 
         # Account Maturity Date (auto-calculated: 6 months from Date)
@@ -152,13 +184,11 @@ class RegisterNewMemberDialog(QDialog):
 
         # Status dropdown
         self.status_combo = QComboBox()
-        self.status_combo.addItems(["New Member","Active", "Dormant", "Closed"])
+        self.status_combo.addItems(["New Member", "Active", "Dormant", "Closed"])
         self.status_combo.currentTextChanged.connect(self.on_status_change)
-
 
         # Account Type (if you still want it)
         self.account_type_combo = QComboBox()
-        
 
         # Add to form
         account_form.addRow("Payroll No:", self.payroll_input)
@@ -167,10 +197,8 @@ class RegisterNewMemberDialog(QDialog):
         account_form.addRow("Account Maturity Date:", self.maturity_date)
         account_form.addRow("Status:", self.status_combo)
         account_form.addRow("Membership:", self.membership_combo)
-        
 
         account_box.setLayout(account_form)
-
 
         # --- Company details ---
         company_box = QGroupBox("Company Details")
@@ -178,18 +206,15 @@ class RegisterNewMemberDialog(QDialog):
         self.company_name_combo = QComboBox()
         self.company_name_combo.addItem("Loading companies...")
         self.company_name_combo.setEnabled(False)
-        
-
-        
 
         # Company code input (read-only)
         self.company_code_input = QLineEdit()
         self.company_code_input.setReadOnly(True)
 
-        
-
         # Automatically fill code when selection changes
-        self.company_name_combo.currentIndexChanged.connect(self.fill_company_code_from_combo)
+        self.company_name_combo.currentIndexChanged.connect(
+            self.fill_company_code_from_combo
+        )
 
         # --- Add button to create a new company ---
         self.add_company_btn = QPushButton("Add Company")
@@ -201,19 +226,25 @@ class RegisterNewMemberDialog(QDialog):
         company_form.addRow("", self.add_company_btn)
         company_box.setLayout(company_form)
 
-        
-
         # --- Next of Kin Table ---
         self.kin_box = QGroupBox("Next of kin Details")
         kin_layout = QVBoxLayout()
         self.kin_table = QTableWidget(1, 8)  # start with 1 row, 6 columns
         self.kin_table.setHorizontalHeaderLabels(
-            ["No", "Name", "RelationShip", "ID/B.Cert",'PhoneNo','Age' , "Address", "Estate(%ge)"]
+            [
+                "No",
+                "Name",
+                "RelationShip",
+                "ID/B.Cert",
+                "PhoneNo",
+                "Age",
+                "Address",
+                "Estate(%ge)",
+            ]
         )
         self.kin_table.horizontalHeader().setStretchLastSection(True)
         self.kin_table.verticalHeader().setVisible(False)
         self.kin_table.itemChanged.connect(self.on_kin_item_changed)
-
 
         # Fill first row
         self.add_next_of_kin_row(0)
@@ -248,10 +279,6 @@ class RegisterNewMemberDialog(QDialog):
         # Add everything to main layout
         main_layout.addLayout(grid)
         main_layout.addLayout(btn_layout)
-
-    
-    
-
 
     def load_companies(self, selected_company=None, force_reload=False):
         global COMPANY_CACHE
@@ -296,9 +323,6 @@ class RegisterNewMemberDialog(QDialog):
             # show default item
             self.company_name_combo.setCurrentIndex(0)
 
-    
-
-
     def fill_company_code_from_combo(self, index):
         code = self.company_name_combo.itemData(index)
         self.company_code_input.setText(code if code else "")
@@ -314,7 +338,7 @@ class RegisterNewMemberDialog(QDialog):
         self.company_code_input.clear()
         self.monthly_contrib_input.clear()
         self.kin_table.setRowCount(0)  # clear kin rows
-        self.add_next_of_kin_row(0)    # start with one blank row
+        self.add_next_of_kin_row(0)  # start with one blank row
 
     def add_next_of_kin_row(self, row):
         """Fill row with editable cells and auto No."""
@@ -323,7 +347,6 @@ class RegisterNewMemberDialog(QDialog):
         # Name
         self.kin_table.setItem(row, 1, QTableWidgetItem())
 
-        
         rel_item = QTableWidgetItem()
         rel_item.setFlags(rel_item.flags() | Qt.ItemIsEditable)
         self.kin_table.setItem(row, 2, rel_item)
@@ -349,17 +372,12 @@ class RegisterNewMemberDialog(QDialog):
         perc_item = QTableWidgetItem()
         self.kin_table.setItem(row, 7, perc_item)
 
-
     def add_row(self):
         """Add a new row at the end."""
         row = self.kin_table.rowCount()
         self.kin_table.insertRow(row)
         self.add_next_of_kin_row(row)
 
-    
-
-    
-    
     def save_member(self):
 
         posted_by = self.current_user["username"]
@@ -374,7 +392,7 @@ class RegisterNewMemberDialog(QDialog):
                 "Skip Company Input?",
                 "Company input is empty. Do you want to skip and proceed with saving?",
                 QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
+                QMessageBox.No,
             )
             if reply == QMessageBox.No:
                 return  # Cancel save
@@ -387,26 +405,36 @@ class RegisterNewMemberDialog(QDialog):
             try:
                 conn = get_connection()
                 with conn.cursor() as cursor:
-                    cursor.execute("SELECT 1 FROM companies WHERE comp_name = %s", (company_name,))
+                    cursor.execute(
+                        "SELECT 1 FROM companies WHERE comp_name = %s", (company_name,)
+                    )
                     if cursor.fetchone() is None:
-                        QMessageBox.warning(self, "Invalid Company",
-                                            "Selected company does not exist. Please choose a valid company.")
+                        QMessageBox.warning(
+                            self,
+                            "Invalid Company",
+                            "Selected company does not exist. Please choose a valid company.",
+                        )
                         return
             finally:
                 conn.close()
 
-
         # Validate inputs
         if not self.name_input.hasAcceptableInput():
-            QMessageBox.warning(self, "Invalid Input", "Name must contain only letters and spaces.")
+            QMessageBox.warning(
+                self, "Invalid Input", "Name must contain only letters and spaces."
+            )
             return
 
         if not self.phone_input.hasAcceptableInput():
-            QMessageBox.warning(self, "Invalid Input", "Phone number must be exactly 10 digits.")
+            QMessageBox.warning(
+                self, "Invalid Input", "Phone number must be exactly 10 digits."
+            )
             return
 
         if not self.national_id_input.hasAcceptableInput():
-            QMessageBox.warning(self, "Invalid Input", "National ID must be up to 8 digits.")
+            QMessageBox.warning(
+                self, "Invalid Input", "National ID must be up to 8 digits."
+            )
             return
 
         if not self.email_input.hasAcceptableInput():
@@ -414,13 +442,14 @@ class RegisterNewMemberDialog(QDialog):
             return
 
         # Only validate estate if member is not Dormant/Closed
-        if self.status_combo.currentText().strip().lower() not in ("dormant", "closed") and self.kin_table.rowCount() > 0:
+        if (
+            self.status_combo.currentText().strip().lower() not in ("dormant", "closed")
+            and self.kin_table.rowCount() > 0
+        ):
             if not self.validate_estate_total():
                 return
 
         company_name_value = self.company_name_combo.currentText().strip()
-
-        
 
         status = self.status_combo.currentText().strip().lower()
         monthly_contribution = self.monthly_contrib_input.text().strip()
@@ -436,7 +465,7 @@ class RegisterNewMemberDialog(QDialog):
                 "- Or set Monthly Contribution to 0\n\n"
                 "Are you sure you want to continue?",
                 QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No
+                QMessageBox.No,
             )
 
             if reply == QMessageBox.No:
@@ -447,14 +476,14 @@ class RegisterNewMemberDialog(QDialog):
                 QMessageBox.warning(
                     self,
                     "Warning",
-                    "Closed accounts should have Monthly Contribution set to 0."
+                    "Closed accounts should have Monthly Contribution set to 0.",
                 )
                 return
 
         # If the user selected "Select Company" or the input is empty, set company_name to None
         if not company_name_value or company_name_value == "Select Company":
             company_name_value = None
-                # Gather member data
+            # Gather member data
 
         member_data = {
             "name": self.name_input.text().strip().upper(),
@@ -467,7 +496,7 @@ class RegisterNewMemberDialog(QDialog):
             "maturity_date": self.maturity_date.date().toString("yyyy-MM-dd"),
             "status": self.status_combo.currentText(),
             "membership": self.membership_combo.currentText(),
-            #"company_name": self.company_name_combo.currentText().strip(),
+            # "company_name": self.company_name_combo.currentText().strip(),
             "company_name": company_name_value,
             "company_code": self.company_code_input.text().strip(),
         }
@@ -495,7 +524,7 @@ class RegisterNewMemberDialog(QDialog):
                     """
                     member_data["sno"] = self.current_sno
                     member_data["updated_by"] = posted_by
-                    
+
                     cursor.execute(sql, member_data)
                     sno = self.current_sno
 
@@ -503,7 +532,7 @@ class RegisterNewMemberDialog(QDialog):
                     cursor.execute("DELETE FROM next_of_kin WHERE sno = %s", (sno,))
                 else:
                     # Generate and insert new member
-                    new_sno = generate_new_member_sno()
+                    new_sno = MemberService.generate_new_member_sno()
                     member_data["sno"] = new_sno
                     member_data["created_by"] = posted_by
                     sql = """
@@ -521,37 +550,69 @@ class RegisterNewMemberDialog(QDialog):
                 # --- Handle Next of Kin Save ---
                 row_count = self.kin_table.rowCount()
                 for row in range(row_count):
-                    kin_name = self.kin_table.item(row, 1).text().strip() if self.kin_table.item(row, 1) else ""
+                    kin_name = (
+                        self.kin_table.item(row, 1).text().strip()
+                        if self.kin_table.item(row, 1)
+                        else ""
+                    )
                     if not kin_name:
                         continue  # skip empty rows
 
                     kin_data = {
                         "sno": sno,
                         "kin_name": kin_name,
-                        "relationship": self.kin_table.item(row, 2).text().strip() if self.kin_table.item(row, 2) else "",
-                        "id_cert": self.kin_table.item(row, 3).text().strip() if self.kin_table.item(row, 3) else "",
-                        "phone": self.kin_table.item(row, 4).text().strip() if self.kin_table.item(row, 4) else "",
-                        "age": self.kin_table.item(row, 5).text().strip() if self.kin_table.item(row, 5) else "",
-                        "address": self.kin_table.item(row, 6).text().strip() if self.kin_table.item(row, 6) else "",
-                        "percentage": self.kin_table.item(row, 7).text().strip() if self.kin_table.item(row, 7) else "",
+                        "relationship": (
+                            self.kin_table.item(row, 2).text().strip()
+                            if self.kin_table.item(row, 2)
+                            else ""
+                        ),
+                        "id_cert": (
+                            self.kin_table.item(row, 3).text().strip()
+                            if self.kin_table.item(row, 3)
+                            else ""
+                        ),
+                        "phone": (
+                            self.kin_table.item(row, 4).text().strip()
+                            if self.kin_table.item(row, 4)
+                            else ""
+                        ),
+                        "age": (
+                            self.kin_table.item(row, 5).text().strip()
+                            if self.kin_table.item(row, 5)
+                            else ""
+                        ),
+                        "address": (
+                            self.kin_table.item(row, 6).text().strip()
+                            if self.kin_table.item(row, 6)
+                            else ""
+                        ),
+                        "percentage": (
+                            self.kin_table.item(row, 7).text().strip()
+                            if self.kin_table.item(row, 7)
+                            else ""
+                        ),
                     }
 
-                    cursor.execute("""
+                    cursor.execute(
+                        """
                         INSERT INTO next_of_kin
                         (sno, kin_name, relationship, id_cert, phone, age, address, percentage)
                         VALUES (%(sno)s, %(kin_name)s, %(relationship)s, %(id_cert)s,
                                 %(phone)s, %(age)s, %(address)s, %(percentage)s)
-                    """, kin_data)
+                    """,
+                        kin_data,
+                    )
 
             conn.commit()
-            QMessageBox.information(self, "Success", "Member Details saved successfully!")
+            QMessageBox.information(
+                self, "Success", "Member Details saved successfully!"
+            )
             self.clear_fields()
         except Exception as e:
             QMessageBox.warning(self, "Error", f"Could not save member: {e}")
         finally:
             conn.close()
 
-    
     def update_maturity_date(self):
         base_date = self.account_date.date()
         maturity = base_date.addMonths(6)
@@ -573,7 +634,6 @@ class RegisterNewMemberDialog(QDialog):
             self.kin_box.setDisabled(False)
             self.kin_box.show()
 
-    
     def open_add_company_dialog(self):
         """
         Open CompaniesWindow inside the application's MDI area when available.
@@ -633,10 +693,11 @@ class RegisterNewMemberDialog(QDialog):
                     main_window.company_subwindow = None
                 except Exception:
                     pass
+
             sub.destroyed.connect(_clear_ref)
 
             try:
-                #win.save_btn.clicked.connect(lambda: self.refresh_company_combo())
+                # win.save_btn.clicked.connect(lambda: self.refresh_company_combo())
                 win.save_btn.clicked.connect(self.load_companies)
             except Exception:
                 pass
@@ -653,7 +714,11 @@ class RegisterNewMemberDialog(QDialog):
 
         # 3) Fallback: no MDI area — open as a non-modal top-level window
         # Prefer parent = main_window (if that isn't the current dialog)
-        parent_for_win = main_window if (main_window is not None and main_window is not self) else None
+        parent_for_win = (
+            main_window
+            if (main_window is not None and main_window is not self)
+            else None
+        )
 
         # Reuse existing top-level company window if one exists on main_window
         if parent_for_win:
@@ -684,11 +749,13 @@ class RegisterNewMemberDialog(QDialog):
         # keep reference on main window if available so Python won't GC the widget
         if parent_for_win:
             parent_for_win.company_window = win
+
             def _clear_top_ref(*_):
                 try:
                     parent_for_win.company_window = None
                 except Exception:
                     pass
+
             win.destroyed.connect(_clear_top_ref)
 
         win.show()
@@ -698,22 +765,20 @@ class RegisterNewMemberDialog(QDialog):
         except Exception:
             pass
 
-    
     def refresh_company_combo(self):
         """Reload company names from the database into the combo box."""
         try:
             conn = get_connection()
             with conn.cursor() as cursor:
                 cursor.execute("SELECT comp_name FROM companies ORDER BY comp_name ASC")
-                companies = [row['comp_name'] for row in cursor.fetchall()]
+                companies = [row["comp_name"] for row in cursor.fetchall()]
         finally:
             conn.close()
 
         self.company_name_combo.clear()
         self.company_name_combo.addItem("Select Company")
         self.company_name_combo.addItems(companies)
-   
-              
+
     def on_status_change(self, text):
         """Automatically synchronize membership, maturity date, and kin visibility based on status."""
         text = text.strip().lower()
@@ -762,8 +827,6 @@ class RegisterNewMemberDialog(QDialog):
             self.kin_box.setDisabled(False)
             self.kin_box.show()
 
-
-
     def validate_estate_total(self):
         """Check that the total percentage in 'Estate(%ge)' column equals 100."""
         total = 0.0
@@ -778,13 +841,19 @@ class RegisterNewMemberDialog(QDialog):
                     try:
                         total += float(estate_item.text().strip())
                     except ValueError:
-                        QMessageBox.warning(self, "Invalid Input",
-                                            f"Estate % at row {row + 1} is not a number.")
+                        QMessageBox.warning(
+                            self,
+                            "Invalid Input",
+                            f"Estate % at row {row + 1} is not a number.",
+                        )
                         return False
         if has_next_of_kin:
             if abs(total - 100.0) > 0.001:  # allow tiny floating error margin
-                QMessageBox.warning(self, "Invalid Total",
-                                    f"The total Estate(%ge) must equal 100 (currently {total:.2f}).")
+                QMessageBox.warning(
+                    self,
+                    "Invalid Total",
+                    f"The total Estate(%ge) must equal 100 (currently {total:.2f}).",
+                )
                 return False
         return True
 
@@ -808,7 +877,7 @@ class ViewMembersDialog(QWidget):
         self.current_user = current_user
         self.setWindowTitle("View Registered Members")
         self.resize(900, 600)
-        self.setWindowIcon(QIcon(resource_path('icons/sacc.ico')))
+        self.setWindowIcon(QIcon(resource_path("icons/sacc.ico")))
         self.setup_ui()
         QTimer.singleShot(0, self.load_members_async)
 
@@ -832,10 +901,18 @@ class ViewMembersDialog(QWidget):
         # --- Members table ---
         self.table = QTableWidget()
         self.table.setColumnCount(8)
-        self.table.setHorizontalHeaderLabels([
-            "SNo", "Name", "National ID", "Phone", "Email",
-            "Company", "Status" , "Action"
-        ])
+        self.table.setHorizontalHeaderLabels(
+            [
+                "SNo",
+                "Name",
+                "National ID",
+                "Phone",
+                "Email",
+                "Company",
+                "Status",
+                "Action",
+            ]
+        )
 
         header = self.table.horizontalHeader()
         header.setStyleSheet("""
@@ -884,7 +961,9 @@ class ViewMembersDialog(QWidget):
         conn = get_connection()
         try:
             with conn.cursor() as cursor:
-                cursor.execute("SELECT sno, name, national_id, phone, email, company_name, status FROM memberinfo")
+                cursor.execute(
+                    "SELECT sno, name, national_id, phone, email, company_name, status FROM memberinfo"
+                )
                 rows = cursor.fetchall()
 
             self.table.setRowCount(len(rows))
@@ -896,13 +975,15 @@ class ViewMembersDialog(QWidget):
                 self.table.setItem(i, 4, QTableWidgetItem(row["email"]))
                 self.table.setItem(i, 5, QTableWidgetItem(row["company_name"]))
                 self.table.setItem(i, 6, QTableWidgetItem(row["status"]))
-        
+
                 # --- Action column: Edit button ---
                 edit_btn = QPushButton("📝")
                 # Use lambda with default argument to capture current sno
-                edit_btn.clicked.connect(lambda _, sno=row["sno"]: self.edit_member(sno))
+                edit_btn.clicked.connect(
+                    lambda _, sno=row["sno"]: self.edit_member(sno)
+                )
                 self.table.setCellWidget(i, 7, edit_btn)
-        
+
         finally:
             conn.close()
 
@@ -913,11 +994,9 @@ class ViewMembersDialog(QWidget):
         self.worker.finished.connect(self.populate_table)
         self.worker.start()
 
-    
-
     def edit_member(self, sno):
         """Open the dialog for editing an existing member"""
-        member = get_member_by_sno(sno)
+        member = MemberService.get_member_by_sno(sno)
         if not member:
             QMessageBox.warning(self, "Error", "Member not found!")
             return
@@ -929,8 +1008,10 @@ class ViewMembersDialog(QWidget):
         # --- Load member details ---
         dialog.name_input.setText(member["name"])
         dialog.national_id_input.setText(str(member["national_id"]))
-        #dialog.national_id_input.setReadOnly(True)   # 🔒 prevent editing
-        dialog.national_id_input.setStyleSheet("background-color: #eee;")  # optional grey background
+        # dialog.national_id_input.setReadOnly(True)   # 🔒 prevent editing
+        dialog.national_id_input.setStyleSheet(
+            "background-color: #eee;"
+        )  # optional grey background
         dialog.phone_input.setText(str(member["phone"]))
         dialog.email_input.setText(member["email"])
         dialog.payroll_input.setText(str(member["payroll"]))
@@ -941,7 +1022,7 @@ class ViewMembersDialog(QWidget):
         dialog.status_combo.setCurrentText(member.get("status", "New Member"))
 
         # Handle kin box visibility based on membership/status
-        if dialog.status_combo.currentText().strip().lower() == ("dormant","closed"):
+        if dialog.status_combo.currentText().strip().lower() == ("dormant", "closed"):
             dialog.kin_box.hide()
             dialog.kin_box.setDisabled(True)
         else:
@@ -954,31 +1035,42 @@ class ViewMembersDialog(QWidget):
 
         # --- Handle account_date and maturity_date ---
         if isinstance(member["account_date"], date):
-            dialog.account_date.setDate(QDate(member["account_date"].year,
-                                            member["account_date"].month,
-                                            member["account_date"].day))
+            dialog.account_date.setDate(
+                QDate(
+                    member["account_date"].year,
+                    member["account_date"].month,
+                    member["account_date"].day,
+                )
+            )
         else:
-            dialog.account_date.setDate(QDate.fromString(str(member["account_date"]), "yyyy-MM-dd"))
+            dialog.account_date.setDate(
+                QDate.fromString(str(member["account_date"]), "yyyy-MM-dd")
+            )
 
         if isinstance(member["maturity_date"], date):
-            dialog.maturity_date.setDate(QDate(member["maturity_date"].year,
-                                            member["maturity_date"].month,
-                                            member["maturity_date"].day))
+            dialog.maturity_date.setDate(
+                QDate(
+                    member["maturity_date"].year,
+                    member["maturity_date"].month,
+                    member["maturity_date"].day,
+                )
+            )
         else:
-            dialog.maturity_date.setDate(QDate.fromString(str(member["maturity_date"]), "yyyy-MM-dd"))
-
-        
+            dialog.maturity_date.setDate(
+                QDate.fromString(str(member["maturity_date"]), "yyyy-MM-dd")
+            )
 
         # --- Load Next of Kin ---
-        kin_list = get_next_of_kin_by_member(sno)
+        kin_list = MemberService.get_next_of_kin_by_member(sno)
         dialog.kin_table.setRowCount(0)  # clear old rows
         for idx, kin in enumerate(kin_list):
             dialog.kin_table.insertRow(idx)
             dialog.kin_table.setItem(idx, 0, QTableWidgetItem(str(idx + 1)))
             dialog.kin_table.setItem(idx, 1, QTableWidgetItem(kin["kin_name"]))
-           
-            dialog.kin_table.setItem(idx, 2, QTableWidgetItem(kin["relationship"] or ""))
-            
+
+            dialog.kin_table.setItem(
+                idx, 2, QTableWidgetItem(kin["relationship"] or "")
+            )
 
             dialog.kin_table.setItem(idx, 3, QTableWidgetItem(str(kin["id_cert"])))
             dialog.kin_table.setItem(idx, 4, QTableWidgetItem(str(kin["phone"])))
@@ -992,7 +1084,6 @@ class ViewMembersDialog(QWidget):
             self.load_members()
 
 
-  
 def _fetchall_dict(cursor) -> List[Dict]:
     rows = cursor.fetchall()
     if not rows:
@@ -1001,172 +1092,21 @@ def _fetchall_dict(cursor) -> List[Dict]:
     if isinstance(rows[0], dict):
         return rows
     # convert tuple rows -> dicts using column names if available
-    cols = [c[0] for c in cursor.description] if getattr(cursor, "description", None) else None
+    cols = (
+        [c[0] for c in cursor.description]
+        if getattr(cursor, "description", None)
+        else None
+    )
     if cols:
         return [dict(zip(cols, r)) for r in rows]
     # fallback: list of tuples
     return [{"cols": r} for r in rows]
 
 
-def get_members(as_tuples: bool = False) -> Union[List[Dict], List[Tuple]]:
-    """Return all members. Default: list of dicts [{'sno':..., 'name':...}, ...].
-    If as_tuples=True returns list of (sno, name) tuples.
-    """
-    conn = get_connection()
-    try:
-        with conn.cursor() as c:
-            c.execute("""SELECT sno, name 
-            FROM memberinfo 
-            WHERE LOWER(status) NOT IN ('closed', 'dormant')
-            ORDER BY name""")
-            rows = c.fetchall()
-            if not rows:
-                return [] if not as_tuples else []
-            # dict-cursor
-            if isinstance(rows[0], dict):
-                if as_tuples:
-                    return [(r["sno"], r["name"]) for r in rows]
-                return [{"sno": r["sno"], "name": r["name"]} for r in rows]
-            # tuple-cursor
-            if as_tuples:
-                return [(r[0], r[1]) for r in rows]
-            return [{"sno": r[0], "name": r[1]} for r in rows]
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
-
-
 def get_all_member_list() -> List[Dict]:
     """Compatibility wrapper used by UI code that expects c.fetchall() style."""
-    return get_members(as_tuples=False)
+    return MemberService.get_members(as_tuples=False)
 
-
-def get_member_by_sno(sno: str) -> Optional[Dict]:
-    """Return single member record as dict or None if not found."""
-    conn = get_connection()
-    try:
-        with conn.cursor() as c:
-            c.execute("""
-                SELECT sno, name, national_id, phone, email, payroll, account_type,
-                       account_date, monthly_contribution, maturity_date, status,
-                       company_name, company_code
-                FROM memberinfo
-                WHERE sno = %s AND LOWER(status) != 'closed'
-            """, (sno,))
-            row = c.fetchone()
-            if not row:
-                return None
-            if isinstance(row, dict):
-                return row
-            # tuple -> map using description
-            cols = [col[0] for col in c.description] if c.description else None
-            if cols:
-                return dict(zip(cols, row))
-            # fallback
-            return {"sno": row[0], "name": row[1]}
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
-
-
-def get_next_of_kin_by_member(sno: str) -> List[Dict]:
-    """Return list of next-of-kin dicts for a member."""
-    conn = get_connection()
-    try:
-        with conn.cursor() as c:
-            c.execute("""
-                SELECT kin_id, kin_name, relationship, id_cert, phone, age, address, percentage
-                FROM next_of_kin
-                WHERE sno = %s
-                ORDER BY kin_id
-            """, (sno,))
-            rows = c.fetchall()
-            if not rows:
-                return []
-            if isinstance(rows[0], dict):
-                return rows
-            cols = [col[0] for col in c.description] if c.description else None
-            if cols:
-                return [dict(zip(cols, r)) for r in rows]
-            return []
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
-
-
-def get_member_status_and_shares(sno: str) -> Dict:
-    """
-    Return {"status": status, "shares": float}.
-    Shares computed by summing contributions where description='Share Capital'.
-    """
-    conn = get_connection()
-    try:
-        with conn.cursor() as c:
-            c.execute("SELECT status FROM memberinfo WHERE sno=%s", (sno,))
-            row = c.fetchone()
-            status = row["status"] if row and isinstance(row, dict) else (row[0] if row else None)
-
-            c.execute("""
-                SELECT COALESCE(SUM(amount), 0) AS shares
-                FROM contributions
-                WHERE sno=%s AND description='Share Capital'
-            """, (sno,))
-            srow = c.fetchone()
-            shares = srow["shares"] if srow and isinstance(srow, dict) else (srow[0] if srow else 0.0)
-
-            return {"status": status, "shares": float(shares)}
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
-
-
-
-
-def generate_new_member_sno() -> str:
-    current_db = get_current_database()
-
-    # 1️⃣ Get prefix
-    master_conn = get_master_connection()
-    try:
-        with master_conn.cursor() as cursor:
-            cursor.execute(
-                "SELECT prefix FROM saccos WHERE database_name = %s",
-                (current_db,)
-            )
-            row = cursor.fetchone()
-            if not row:
-                raise Exception(f"Prefix not found for SACCO '{current_db}'")
-            prefix = row["prefix"].strip().upper()
-    finally:
-        master_conn.close()
-
-    # 2️⃣ Get highest numeric part (FIXED)
-    conn = get_connection()
-    try:
-        with conn.cursor() as c:
-            c.execute("""
-                SELECT MAX(CAST(SUBSTRING(sno, %s) AS UNSIGNED)) AS max_no
-                FROM memberinfo
-                WHERE sno LIKE %s
-            """, (len(prefix) + 1, f"{prefix}%"))
-
-            row = c.fetchone()
-            last_number = row["max_no"] if row["max_no"] else 0
-    finally:
-        conn.close()
-
-    # 3️⃣ Generate next
-    new_number = last_number + 1
-
-    return f"{prefix}{new_number:03d}"
 
 def to_decimal(value):
     if pd.isna(value) or str(value).strip() == "":
@@ -1179,7 +1119,8 @@ def to_decimal(value):
 
     except InvalidOperation:
         raise ValueError(f"Invalid monthly contribution value: {value}")
-    
+
+
 class ImportMembersDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1226,10 +1167,7 @@ class ImportMembersDialog(QDialog):
     # ----------------------------------
     def export_template(self):
         path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Save Template",
-            "member_import_template.xlsx",
-            "Excel Files (*.xlsx)"
+            self, "Save Template", "member_import_template.xlsx", "Excel Files (*.xlsx)"
         )
 
         if not path:
@@ -1247,23 +1185,22 @@ class ImportMembersDialog(QDialog):
             "account_date": [],
             "monthly_contribution": [],
             "status": [],
-            "membership": []
+            "membership": [],
         }
 
         df = pd.DataFrame(template_data)
         df.to_excel(path, index=False)
 
-        QMessageBox.information(self, "Template Saved", "Template exported successfully!")
+        QMessageBox.information(
+            self, "Template Saved", "Template exported successfully!"
+        )
 
     # ----------------------------------
     # FILE SELECTION
     # ----------------------------------
     def choose_file(self):
         file_path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Select Excel File",
-            "",
-            "Excel Files (*.xlsx *.xls)"
+            self, "Select Excel File", "", "Excel Files (*.xlsx *.xls)"
         )
 
         if file_path:
@@ -1278,7 +1215,9 @@ class ImportMembersDialog(QDialog):
             self.df = pd.read_excel(self.file_path)
 
             if self.df.empty:
-                QMessageBox.warning(self, "Empty File", "The selected file has no data.")
+                QMessageBox.warning(
+                    self, "Empty File", "The selected file has no data."
+                )
                 return
 
             self.table.setRowCount(len(self.df))
@@ -1308,20 +1247,27 @@ class ImportMembersDialog(QDialog):
         auto-generate unique SNo, detect duplicates,
         and calculate maturity date.
         """
-        
 
         # ---------------------------
         # 0️⃣ REQUIRED COLUMNS CHECK
         # ---------------------------
         required_columns = [
-            "name", "national_id", "phone", "email",
-            "payroll", "account_date",
-            "monthly_contribution", "status", "membership"
+            "name",
+            "national_id",
+            "phone",
+            "email",
+            "payroll",
+            "account_date",
+            "monthly_contribution",
+            "status",
+            "membership",
         ]
 
         for col in required_columns:
             if col not in self.df.columns:
-                QMessageBox.warning(self, "Missing Column", f"Column '{col}' is required.")
+                QMessageBox.warning(
+                    self, "Missing Column", f"Column '{col}' is required."
+                )
                 return
         self.df = self.df.where(pd.notna(self.df), None)
         # ---------------------------
@@ -1332,7 +1278,7 @@ class ImportMembersDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Duplicate in File",
-                f"Duplicate National ID(s) found in Excel file:\n{duplicates_in_file['national_id'].tolist()}"
+                f"Duplicate National ID(s) found in Excel file:\n{duplicates_in_file['national_id'].tolist()}",
             )
             return
 
@@ -1354,7 +1300,7 @@ class ImportMembersDialog(QDialog):
                         QMessageBox.warning(
                             self,
                             "Duplicate in Database",
-                            f"The following National IDs already exist:\n{existing_ids}"
+                            f"The following National IDs already exist:\n{existing_ids}",
                         )
                         return
         finally:
@@ -1368,7 +1314,7 @@ class ImportMembersDialog(QDialog):
             "Confirm Import",
             f"Import {len(self.df)} members?",
             QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No
+            QMessageBox.No,
         )
         if reply == QMessageBox.No:
             return
@@ -1380,7 +1326,9 @@ class ImportMembersDialog(QDialog):
         master_conn = get_master_connection()
         try:
             with master_conn.cursor() as cursor:
-                cursor.execute("SELECT prefix FROM saccos WHERE database_name = %s", (current_db,))
+                cursor.execute(
+                    "SELECT prefix FROM saccos WHERE database_name = %s", (current_db,)
+                )
                 row = cursor.fetchone()
                 if not row:
                     raise Exception(f"No prefix found for SACCO '{current_db}'")
@@ -1397,7 +1345,7 @@ class ImportMembersDialog(QDialog):
                 # Get last SNo from the current SACCO
                 cursor.execute(
                     "SELECT SNo FROM memberinfo WHERE SNo LIKE %s ORDER BY SNo DESC LIMIT 1",
-                    (f"{prefix}%",)
+                    (f"{prefix}%",),
                 )
                 last = cursor.fetchone()
                 last_number = int(last["SNo"].rsplit("-", 1)[1]) if last else 0
@@ -1406,58 +1354,82 @@ class ImportMembersDialog(QDialog):
                     # last_number += 1
                     # sno = f"{prefix}{last_number:03d}"
                     # Use existing SNo if provided
-                    if "sno" in self.df.columns and pd.notna(row["sno"]) and str(row["sno"]).strip():
+                    if (
+                        "sno" in self.df.columns
+                        and pd.notna(row["sno"])
+                        and str(row["sno"]).strip()
+                    ):
                         sno = str(row["sno"]).strip().upper()
                     else:
                         last_number += 1
                         sno = f"{prefix}{last_number:03d}"
 
                     account_date = pd.to_datetime(row["account_date"])
-                    maturity_date = account_date + pd.DateOffset(months=6)  # Auto maturity
-                    
+                    maturity_date = account_date + pd.DateOffset(
+                        months=6
+                    )  # Auto maturity
+
                     try:
                         monthly_contribution = to_decimal(row["monthly_contribution"])
                     except ValueError as e:
                         raise Exception(f"Row {i+2}: {e}")
 
-                    cursor.execute(
-                        "SELECT sno FROM memberinfo WHERE sno = %s",
-                        (sno,)
-                    )
+                    cursor.execute("SELECT sno FROM memberinfo WHERE sno = %s", (sno,))
                     if cursor.fetchone():
                         raise Exception(f"SNo {sno} already exists in database.")
-                    
 
                     name = str(row["name"]).strip().upper() if row["name"] else None
-                    national_id = str(row["national_id"]).strip() if row["national_id"] else None
+                    national_id = (
+                        str(row["national_id"]).strip() if row["national_id"] else None
+                    )
                     phone = str(row["phone"]).strip() if row["phone"] else None
                     email = str(row["email"]).strip().upper() if row["email"] else None
                     payroll = str(row["payroll"]).strip() if row["payroll"] else None
-                    company_name = str(row["company_name"]).strip().upper() if row.get("company_name") else None
-                    company_code = str(row["company_code"]).strip().upper() if row.get("company_code") else None
+                    company_name = (
+                        str(row["company_name"]).strip().upper()
+                        if row.get("company_name")
+                        else None
+                    )
+                    company_code = (
+                        str(row["company_code"]).strip().upper()
+                        if row.get("company_code")
+                        else None
+                    )
                     status = row["status"] if row["status"] else None
                     membership = row["membership"] if row["membership"] else None
-                    
 
-                    cursor.execute("""
+                    cursor.execute(
+                        """
                         INSERT INTO memberinfo
                         (sno, name, national_id, phone, email,
                          payroll, company_name, company_code, account_date, monthly_contribution,
                          maturity_date, status, membership)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    """, (
-                        sno,     name, national_id, phone, email,
-                        payroll, company_name, company_code, account_date.date(),
-                        float(monthly_contribution), maturity_date.date(), status,membership
-                    ))
+                    """,
+                        (
+                            sno,
+                            name,
+                            national_id,
+                            phone,
+                            email,
+                            payroll,
+                            company_name,
+                            company_code,
+                            account_date.date(),
+                            float(monthly_contribution),
+                            maturity_date.date(),
+                            status,
+                            membership,
+                        ),
+                    )
 
             conn.commit()
-            QMessageBox.information(self, "Success", f"{len(self.df)} members imported successfully!")
+            QMessageBox.information(
+                self, "Success", f"{len(self.df)} members imported successfully!"
+            )
             self.accept()
 
         except Exception as e:
             QMessageBox.critical(self, "Import Failed", str(e))
         finally:
             conn.close()
-
-

@@ -1,11 +1,29 @@
-
 from PyQt5.QtWidgets import (
-    QDialog, QVBoxLayout, QLabel, QPushButton,QHBoxLayout,QFormLayout,
-    QInputDialog, QMessageBox, QTableWidget,QLineEdit,QListWidget,
-    QTableWidgetItem,QHeaderView,QListWidgetItem, QDoubleSpinBox, 
+    QDialog,
+    QVBoxLayout,
+    QLabel,
+    QPushButton,
+    QHBoxLayout,
+    QFormLayout,
+    QInputDialog,
+    QMessageBox,
+    QTableWidget,
+    QLineEdit,
+    QListWidget,
+    QTableWidgetItem,
+    QHeaderView,
+    QListWidgetItem,
+    QDoubleSpinBox,
 )
 from PyQt5.QtGui import QFont
-from db_connection_b2k import set_current_database, get_master_connection, DB_FOLDER,initialize_master_database,initialize_database, get_connection
+from db_connection_b2k import (
+    set_current_database,
+    get_master_connection,
+    DB_FOLDER,
+    initialize_master_database,
+    initialize_database,
+    get_connection,
+)
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
 import re, sqlite3, bcrypt, pymysql
 from pymysql.cursors import DictCursor
@@ -49,8 +67,6 @@ class MasterLoginDialog(QDialog):
         self.password_input.returnPressed.connect(self.authenticate)
         layout.addWidget(self.password_input)
 
-        
-
         # -------- Buttons --------
         btn_layout = QHBoxLayout()
 
@@ -83,29 +99,40 @@ class MasterLoginDialog(QDialog):
 
         try:
             # 🔥 STEP 1: GET USER ONLY
-            cursor.execute("""
+            cursor.execute(
+                """
                 SELECT u.username, u.password_hash,  u.group_id, g.group_name, g.edit_database
                 FROM users u
                 LEFT JOIN group_s g ON u.group_id = g.group_id
                 WHERE LOWER(u.username) = LOWER(%s)
-            """, (username,))
+            """,
+                (username,),
+            )
 
             user = cursor.fetchone()
 
             if not user:
-                QMessageBox.warning(self, "Login Failed", "Invalid username or password")
+                QMessageBox.warning(
+                    self, "Login Failed", "Invalid username or password"
+                )
                 return
 
             # 🔥 STEP 2: CHECK PASSWORD USING BCRYPT
             stored_hash = user["password_hash"]
 
             if not bcrypt.checkpw(password.encode(), stored_hash.encode()):
-                QMessageBox.warning(self, "Login Failed", "Invalid username or password")
+                QMessageBox.warning(
+                    self, "Login Failed", "Invalid username or password"
+                )
                 return
 
             # 🔥 STEP 3: PERMISSION CHECK
             is_admin = user.get("group_name", "").lower() == "admin"
-            can_edit_db = user["edit_database"] == 1 if user["edit_database"] is not None else False
+            can_edit_db = (
+                user["edit_database"] == 1
+                if user["edit_database"] is not None
+                else False
+            )
 
             if is_admin or can_edit_db:
                 self.is_admin = True
@@ -114,11 +141,12 @@ class MasterLoginDialog(QDialog):
                 QMessageBox.critical(
                     self,
                     "Access Denied",
-                    "You do not have permission to create a SACCO"
+                    "You do not have permission to create a SACCO",
                 )
 
         finally:
             conn.close()
+
 
 class SaccoWorker(QThread):
     finished = pyqtSignal(list)
@@ -140,12 +168,15 @@ class SaccoWorker(QThread):
 
                 # NORMAL USER → assigned only
                 else:
-                    cursor.execute("""
+                    cursor.execute(
+                        """
                         SELECT s.sacco_name, s.database_name
                         FROM saccos s
                         JOIN user_saccos us ON us.sacco_id = s.sacco_id
                         WHERE us.user_id = %s
-                    """, (self.user["user_id"],))
+                    """,
+                        (self.user["user_id"],),
+                    )
 
                 data = cursor.fetchall()
 
@@ -153,6 +184,7 @@ class SaccoWorker(QThread):
             conn.close()
 
         self.finished.emit(data)
+
 
 class SaccoSelectionDialog(QDialog):
 
@@ -171,8 +203,6 @@ class SaccoSelectionDialog(QDialog):
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(25, 20, 25, 20)
         main_layout.setSpacing(18)
-
-
 
         # ---------- Title ----------
         title = QLabel("SELECT SACCO")
@@ -234,8 +264,6 @@ class SaccoSelectionDialog(QDialog):
 
         main_layout.addLayout(btn_layout)
 
-        
-
         # ---------- Styling ----------
         self.setStyleSheet("""
             QDialog{
@@ -272,10 +300,8 @@ class SaccoSelectionDialog(QDialog):
                 color:white;
             }
         """)
-        
-        
+
         # ---------- Load Data ----------
-        
 
         # ---------- Connections ----------
         self.open_btn.clicked.connect(self.accept_selection)
@@ -283,8 +309,9 @@ class SaccoSelectionDialog(QDialog):
         self.add_btn.clicked.connect(self.add_sacco)
         self.table.cellDoubleClicked.connect(self.accept_selection)
         QTimer.singleShot(0, self.load_saccos_async)
+
     # ---------------------------------------------------
-   
+
     def load_saccos_async(self):
         self.worker = SaccoWorker(self.user)
         self.worker.finished.connect(self.apply_saccos)
@@ -297,37 +324,6 @@ class SaccoSelectionDialog(QDialog):
             item = QTableWidgetItem(row["sacco_name"])
             item.setData(Qt.UserRole, row["database_name"])
             self.table.setItem(i, 0, item)
-
-    '''def load_saccos(self):
-
-        conn = get_master_connection()
-        cursor = conn.cursor()
-
-        try:
-            # 🔐 ADMIN: sees all
-            if self.user.get("group_id") == 1:
-                cursor.execute("SELECT sacco_name, database_name FROM saccos")
-
-            # 👤 NORMAL USER: sees only assigned SACCOs
-            else:
-                cursor.execute("""
-                    SELECT s.sacco_name, s.database_name
-                    FROM saccos s
-                    JOIN user_saccos us ON us.sacco_id = s.sacco_id
-                    WHERE us.user_id = %s
-                """, (self.user["user_id"],))
-
-            rows = cursor.fetchall()
-
-            self.table.setRowCount(len(rows))
-
-            for i, row in enumerate(rows):
-                item = QTableWidgetItem(row["sacco_name"])
-                item.setData(Qt.UserRole, row["database_name"])
-                self.table.setItem(i, 0, item)
-
-        finally:
-            conn.close()'''
 
     # ---------------------------------------------------
     def accept_selection(self):
@@ -345,8 +341,6 @@ class SaccoSelectionDialog(QDialog):
         set_current_database(db)
         self.selected_db = db
         self.accept()
-    
-    
 
     # ---------------------------------------------------
     def add_sacco(self):
@@ -358,7 +352,9 @@ class SaccoSelectionDialog(QDialog):
         # Step 1: Admin login
         login = MasterLoginDialog()
         if login.exec_() != QDialog.Accepted or not login.is_admin:
-            QMessageBox.critical(self, "Access Denied", "Only administrators can create a SACCO")
+            QMessageBox.critical(
+                self, "Access Denied", "Only administrators can create a SACCO"
+            )
             return
 
         # Step 2: SACCO creation dialog
@@ -433,11 +429,8 @@ class SaccoSelectionDialog(QDialog):
 
         create_dialog.exec_()
 
-
-
-
     def _create_sacco(self, dialog_widget):
-        
+
         # ---------- Read form inputs ----------
         sacco_name = self.sacco_name_input.text().strip()
         db_name = self.db_name_input.text().strip()
@@ -449,24 +442,28 @@ class SaccoSelectionDialog(QDialog):
         logo_path = self.logo_path_input.text().strip()
         entry_fee = self.entry_fee_input.value()  # assuming QDoubleSpinBox
         min_share = self.min_share_input.value()  # assuming QDoubleSpinBox
-        contr_multiplier = self.contr_multiplier_input.value()  # assuming QDoubleSpinBox
+        contr_multiplier = (
+            self.contr_multiplier_input.value()
+        )  # assuming QDoubleSpinBox
 
         # ---------- Validation ----------
-        
+
         if not sacco_name or not db_name or not prefix:
-            QMessageBox.warning(dialog_widget, "Error", "SACCO name, DB name, and prefix are required")
+            QMessageBox.warning(
+                dialog_widget, "Error", "SACCO name, DB name, and prefix are required"
+            )
             return
 
         if len(db_name) > 15 or not re.match(r"^[a-z][a-z_]{0,14}$", db_name):
             QMessageBox.warning(
                 dialog_widget,
                 "Error",
-                "Database name must be lowercase, max 15 chars, no numbers or capitals"
+                "Database name must be lowercase, max 15 chars, no numbers or capitals",
             )
             return
 
         # ---------- Create Database ----------
-        
+
         try:
             # Step 1: Create DB
             conn_master = get_master_connection()
@@ -478,19 +475,26 @@ class SaccoSelectionDialog(QDialog):
             initialize_database(conn_new)
 
             # Step 4: Insert defaults
-            
 
-
-            cursor_new.execute("""
+            cursor_new.execute(
+                """
                 INSERT INTO sacco_details (
                     name, address, reg_no, phone, email, logo_path,
                     entry_fee, min_share, Contr_Multiplier
                 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (
-                sacco_name, address, reg_no, phone,
-                email, logo_path, entry_fee,
-                min_share, contr_multiplier
-            ))
+            """,
+                (
+                    sacco_name,
+                    address,
+                    reg_no,
+                    phone,
+                    email,
+                    logo_path,
+                    entry_fee,
+                    min_share,
+                    contr_multiplier,
+                ),
+            )
 
             conn_new.commit()
             cursor_new.close()
@@ -504,10 +508,10 @@ class SaccoSelectionDialog(QDialog):
                 conn_server.close()
             except:
                 pass  # avoid crashing during cleanup
-            QMessageBox.critical(dialog_widget, "Error", f"Failed to create SACCO:\n{str(e)}")
+            QMessageBox.critical(
+                dialog_widget, "Error", f"Failed to create SACCO:\n{str(e)}"
+            )
             return
-
-        
 
         # ---------- Insert into master ----------
         # Insert into master database
@@ -515,20 +519,28 @@ class SaccoSelectionDialog(QDialog):
         cursor_master = conn_master.cursor()
         try:
             default_group_name = "admin"
-            cursor_master.execute("""
+            cursor_master.execute(
+                """
                 INSERT IGNORE INTO group_s (
                     group_name, description, edit_database
                 )
                 VALUES (%s, %s, %s)
-            """, (default_group_name, "", 1))
+            """,
+                (default_group_name, "", 1),
+            )
 
             default_username = "bantu"
             default_password = "13An+u"
-            hashed_pw = bcrypt.hashpw(default_password.encode(), bcrypt.gensalt()).decode()
+            hashed_pw = bcrypt.hashpw(
+                default_password.encode(), bcrypt.gensalt()
+            ).decode()
 
-            cursor_master.execute("""
+            cursor_master.execute(
+                """
                 SELECT group_id FROM group_s WHERE group_name = %s
-            """, (default_group_name,))
+            """,
+                (default_group_name,),
+            )
             group = cursor_master.fetchone()
 
             if not group:
@@ -536,34 +548,34 @@ class SaccoSelectionDialog(QDialog):
 
             group_id = group["group_id"]
 
-            cursor_master.execute("""
+            cursor_master.execute(
+                """
                 INSERT IGNORE INTO users (
                     user_id, username, password_hash, status, group_id
                 ) VALUES (%s, %s, %s, %s, %s)
-            """, (
-                default_username,
-                default_username,
-                hashed_pw,
-                "active",
-                group_id
-            ))
+            """,
+                (default_username, default_username, hashed_pw, "active", group_id),
+            )
 
-            cursor_master.execute("""
+            cursor_master.execute(
+                """
                 INSERT INTO saccos (sacco_name, database_name, prefix)
                 VALUES (%s, %s, %s)
-            """, (sacco_name, db_name, prefix))
+            """,
+                (sacco_name, db_name, prefix),
+            )
             conn_master.commit()
         finally:
             cursor_master.close()
             conn_master.close()
 
-        
-
-        QMessageBox.information(dialog_widget, "Success",
-            f"SACCO created successfully\nDefault user: {default_username} / {default_password}")
+        QMessageBox.information(
+            dialog_widget,
+            "Success",
+            f"SACCO created successfully\nDefault user: {default_username} / {default_password}",
+        )
         self.load_saccos_async()
         dialog_widget.accept()
-
 
     def manage_saccos(self):
         dialog = QDialog(self)
@@ -578,7 +590,9 @@ class SaccoSelectionDialog(QDialog):
         conn = get_master_connection()
         cursor = conn.cursor()
         try:
-            cursor.execute("SELECT sacco_name, database_name FROM saccos ORDER BY sacco_name")
+            cursor.execute(
+                "SELECT sacco_name, database_name FROM saccos ORDER BY sacco_name"
+            )
             saccos = cursor.fetchall()
             for s in saccos:
                 item = QListWidgetItem(s["sacco_name"])
@@ -603,12 +617,10 @@ class SaccoSelectionDialog(QDialog):
                 dialog,
                 "Confirm Delete",
                 f"Are you sure you want to delete SACCO '{sacco_name}'?\nThis will delete its database permanently!",
-                QMessageBox.Yes | QMessageBox.No
+                QMessageBox.Yes | QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
                 return
-
-            
 
             # Delete the SACCO from master database
             conn = get_master_connection()
@@ -622,19 +634,3 @@ class SaccoSelectionDialog(QDialog):
 
         delete_btn.clicked.connect(delete_selected_sacco)
         dialog.exec_()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

@@ -30,7 +30,7 @@ except Exception:
     sys.exit(3)
 
 
-"""def main():
+def main():
     app = QApplication.instance() or QApplication(sys.argv)
     app.setFont(QFont("Segoe UI", 12))
     from main_page import MainWindow
@@ -64,9 +64,10 @@ except Exception:
     main_win.show()
     main_win.set_current_database(selected_db)
 
-    sys.exit(app.exec_())"""
+    sys.exit(app.exec_())
 
 
+"""
 def main():
     app = QApplication.instance() or QApplication(sys.argv)
     app.setFont(QFont("Segoe UI", 12))
@@ -122,6 +123,8 @@ def main():
         main_win.set_current_database(selected_db)
 
     sys.exit(app.exec_())
+
+"""
 
 
 def load_base_db_config():

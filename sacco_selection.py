@@ -5,13 +5,11 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QHBoxLayout,
     QFormLayout,
-    QInputDialog,
     QMessageBox,
     QTableWidget,
     QLineEdit,
     QListWidget,
     QTableWidgetItem,
-    QHeaderView,
     QListWidgetItem,
     QDoubleSpinBox,
 )
@@ -19,14 +17,12 @@ from PyQt5.QtGui import QFont
 from db_connection_b2k import (
     set_current_database,
     get_master_connection,
-    DB_FOLDER,
     initialize_master_database,
     initialize_database,
     get_connection,
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-import re, sqlite3, bcrypt, pymysql
-from pymysql.cursors import DictCursor
+import re, bcrypt
 
 
 class MasterLoginDialog(QDialog):
@@ -149,41 +145,82 @@ class MasterLoginDialog(QDialog):
 
 
 class SaccoWorker(QThread):
-    finished = pyqtSignal(list)
 
-    def __init__(self, user):
-        super().__init__()
+    finished = pyqtSignal(list)
+    failed = pyqtSignal(str)
+
+    def __init__(self, user, parent=None):
+        super().__init__(parent)
         self.user = user
 
     def run(self):
-        conn = get_master_connection()
-        data = []
+
+        conn = None
 
         try:
+
+            conn = get_master_connection()
+
             with conn.cursor() as cursor:
 
-                # ADMIN → all saccos
-                if self.user.get("group_id") == 1:
-                    cursor.execute("SELECT sacco_name, database_name FROM saccos")
+                # =================================================
+                # ADMIN → LOAD ALL SACCOs
+                # =================================================
 
-                # NORMAL USER → assigned only
+                if self.user.get("group_id") == 1:
+
+                    cursor.execute("""
+                        SELECT
+                            sacco_id,
+                            sacco_name,
+                            database_name
+                        FROM saccos
+                        ORDER BY sacco_name
+                    """)
+
+                # =================================================
+                # NORMAL USER → LOAD ASSIGNED SACCOs ONLY
+                # =================================================
+
                 else:
+
                     cursor.execute(
                         """
-                        SELECT s.sacco_name, s.database_name
+                        SELECT
+                            s.sacco_id,
+                            s.sacco_name,
+                            s.database_name
                         FROM saccos s
-                        JOIN user_saccos us ON us.sacco_id = s.sacco_id
+                        INNER JOIN user_saccos us
+                            ON us.sacco_id = s.sacco_id
                         WHERE us.user_id = %s
-                    """,
+                        ORDER BY s.sacco_name
+                        """,
                         (self.user["user_id"],),
                     )
 
-                data = cursor.fetchall()
+                # =================================================
+                # IMPORTANT:
+                # fetchall() may return a tuple depending on
+                # the cursor configuration.
+                # The signal expects a list.
+                # =================================================
+
+                rows = cursor.fetchall()
+
+                data = list(rows) if rows else []
+
+            # Always emit a LIST
+            self.finished.emit(data)
+
+        except Exception as e:
+
+            self.failed.emit(str(e))
 
         finally:
-            conn.close()
 
-        self.finished.emit(data)
+            if conn:
+                conn.close()
 
 
 class SaccoSelectionDialog(QDialog):
@@ -194,7 +231,7 @@ class SaccoSelectionDialog(QDialog):
         self.selected_db = None
 
         initialize_master_database()
-        self.setWindowTitle("Select SACCO")
+        self.setWindowTitle("ProfitPulse")
         self.setFixedSize(550, 400)
 
         font = QFont("Segoe UI", 12)
@@ -205,7 +242,7 @@ class SaccoSelectionDialog(QDialog):
         main_layout.setSpacing(18)
 
         # ---------- Title ----------
-        title = QLabel("SELECT SACCO")
+        title = QLabel("")
         title.setAlignment(Qt.AlignCenter)
         title.setStyleSheet("""
             QLabel{
@@ -216,7 +253,7 @@ class SaccoSelectionDialog(QDialog):
         """)
         main_layout.addWidget(title)
 
-        info = QLabel("Double click a SACCO to open")
+        info = QLabel("Double click to open")
         info.setAlignment(Qt.AlignCenter)
         info.setStyleSheet("""
             QLabel{
@@ -230,8 +267,8 @@ class SaccoSelectionDialog(QDialog):
         self.table = QTableWidget()
         self.table.setColumnCount(1)
         self.table.setRowCount(1)
-        self.table.setItem(0, 0, QTableWidgetItem("Loading SACCOs..."))
-        self.table.setHorizontalHeaderLabels(["SACCO NAME"])
+        self.table.setItem(0, 0, QTableWidgetItem("Loading..."))
+        self.table.setHorizontalHeaderLabels(["Select Me"])
 
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
@@ -247,10 +284,10 @@ class SaccoSelectionDialog(QDialog):
         # ---------- Buttons ----------
         btn_layout = QHBoxLayout()
 
-        self.add_btn = QPushButton("➕ Add New SACCO")
-        self.manage_groups_btn = QPushButton("⚙ Manage Saccos")
+        self.add_btn = QPushButton("➕ Add New")
+        self.manage_groups_btn = QPushButton("⚙ Manage All")
         self.manage_groups_btn.setMinimumHeight(40)
-        self.open_btn = QPushButton("Open SACCO")
+        self.open_btn = QPushButton("Open")
         self.open_btn.setDefault(True)
         self.open_btn.setAutoDefault(True)
 
@@ -325,6 +362,37 @@ class SaccoSelectionDialog(QDialog):
             item.setData(Qt.UserRole, row["database_name"])
             self.table.setItem(i, 0, item)
 
+    '''def load_saccos(self):
+
+        conn = get_master_connection()
+        cursor = conn.cursor()
+
+        try:
+            # 🔐 ADMIN: sees all
+            if self.user.get("group_id") == 1:
+                cursor.execute("SELECT sacco_name, database_name FROM saccos")
+
+            # 👤 NORMAL USER: sees only assigned SACCOs
+            else:
+                cursor.execute("""
+                    SELECT s.sacco_name, s.database_name
+                    FROM saccos s
+                    JOIN user_saccos us ON us.sacco_id = s.sacco_id
+                    WHERE us.user_id = %s
+                """, (self.user["user_id"],))
+
+            rows = cursor.fetchall()
+
+            self.table.setRowCount(len(rows))
+
+            for i, row in enumerate(rows):
+                item = QTableWidgetItem(row["sacco_name"])
+                item.setData(Qt.UserRole, row["database_name"])
+                self.table.setItem(i, 0, item)
+
+        finally:
+            conn.close()'''
+
     # ---------------------------------------------------
     def accept_selection(self):
 
@@ -359,7 +427,7 @@ class SaccoSelectionDialog(QDialog):
 
         # Step 2: SACCO creation dialog
         create_dialog = QDialog(self)
-        create_dialog.setWindowTitle("Create New SACCO")
+        create_dialog.setWindowTitle("Create New")
         create_dialog.setFixedSize(500, 450)
 
         layout = QVBoxLayout(create_dialog)
@@ -416,7 +484,7 @@ class SaccoSelectionDialog(QDialog):
 
         # Buttons
         btn_layout = QHBoxLayout()
-        self.create_btn = QPushButton("Create SACCO")
+        self.create_btn = QPushButton("Create New")
         self.cancel_btn = QPushButton("Cancel")
         btn_layout.addStretch()
         btn_layout.addWidget(self.cancel_btn)

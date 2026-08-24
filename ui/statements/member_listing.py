@@ -545,7 +545,7 @@ class MemberListings(QWidget):
             # ==================================
             preview_dialog = QDialog(self)
             preview_dialog.setWindowTitle(f"{report_title} Preview")
-            preview_dialog.resize(800, 600)
+            preview_dialog.resize(400, 300)
 
             layout = QVBoxLayout(preview_dialog)
             viewer = QWebEngineView()

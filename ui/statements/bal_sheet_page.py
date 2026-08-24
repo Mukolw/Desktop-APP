@@ -885,7 +885,7 @@ class BalanceSheetWindow(QWidget):
             # =========================
             preview_dialog = QDialog(self)
             preview_dialog.setWindowTitle(f"{report_title} Preview")
-            preview_dialog.resize(800, 600)
+            preview_dialog.resize(400, 300)
 
             layout = QVBoxLayout(preview_dialog)
 
@@ -903,7 +903,7 @@ class BalanceSheetWindow(QWidget):
 
             def save_pdf():
                 downloads_path = os.path.join(os.path.expanduser("~"), "Downloads")
-                datestamp = datetime.datetime.now().strftime("%d_%b_%Y")
+                datestamp = datetime.now().strftime("%d_%b_%Y")
                 default_filename = f"Balance_Sheet_{datestamp}.pdf"
                 initial_path = os.path.join(downloads_path, default_filename)
 

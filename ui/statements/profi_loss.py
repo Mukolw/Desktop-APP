@@ -644,7 +644,7 @@ class ProfitLossWindow(QWidget):
             # --- PREVIEW DIALOG UI WINDOW ---
             preview_dialog = QDialog(self)
             preview_dialog.setWindowTitle("Profit & Loss Preview")
-            preview_dialog.resize(800, 600)
+            preview_dialog.resize(400, 300)
 
             layout = QVBoxLayout(preview_dialog)
             viewer = QWebEngineView()

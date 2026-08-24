@@ -1,18 +1,17 @@
-import sys, os, hashlib, pymysql, bcrypt, datetime, traceback
-from datetime import datetime
+# ui/administration/user_management.py
+
+import sys
+import os
+
 from PyQt5.QtWidgets import (
-    QApplication,
-    QMainWindow,
     QWidget,
     QMessageBox,
-    QFileDialog,
     QAbstractItemView,
     QVBoxLayout,
     QHBoxLayout,
     QGridLayout,
     QDialog,
     QInputDialog,
-    QStackedWidget,
     QLabel,
     QLineEdit,
     QComboBox,
@@ -22,311 +21,199 @@ from PyQt5.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QHeaderView,
-    QFormLayout,
-)
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-
-from db_connection_b2k import get_master_connection, get_connection
-from PyQt5.QtGui import QColor, QIcon
-
-from ui.settings.settings_page import (
-    AppearanceSettingsDialog,
-    load_settings,
-    apply_appearance_settings,
+    QFileDialog,
 )
 
-PERMISSION_FIELDS = [
-    "create_grp",
-    "insert_grp",
-    "update_grp",
-    "delete_grp",
-    "print_grp",
-    "admin",
-    "general",
-    "back_up",
-    "shutdown",
-    "capture_data",
-    "edit_db",
-    "save_member",
-    "save_loan",
-    "view_reports",
-    "open_loan",
-    "open_member",
-    "open_user",
-    "open_reports",
-    "open_manager",
-    "open_postings",
-]
+from PyQt5.QtCore import (
+    Qt,
+    QThread,
+    pyqtSignal,
+    QTimer,
+)
+
+from PyQt5.QtGui import (
+    QColor,
+    QIcon,
+)
+from ui.users.user_sacco_allocation_page import UserSaccoAllocationPage
+
+from services.user_service import UserService
+from ui.resources import resource_path
+
+# ============================================================
+# RESOURCE PATH
+# ============================================================
 
 
-ALL_COLUMNS = [
-    "user_id",
-    "username",
-    "password_hash",
-    "email",
-    "status",
-    "group_name",
-    "SNo",
-    *PERMISSION_FIELDS,
-    "created_at",
-    "updated_at",
-]
-
-
-def resource_path(relative_path):
-    """Get absolute path to resource (works in dev and PyInstaller exe)"""
-    try:
-        base_path = sys._MEIPASS
-    except AttributeError:
-        base_path = os.path.abspath(".")
-
-    return os.path.join(base_path, relative_path)
-
-
+# ============================================================
+# STARTUP WORKER
+# ============================================================
 class UserManagementStartupWorker(QThread):
-    finished = pyqtSignal(dict)
 
-    def __init__(self, user_id):
-        super().__init__()
-        self.user_id = user_id
+    finished = pyqtSignal(dict)
+    failed = pyqtSignal(str)
 
     def run(self):
-        conn = get_master_connection()
+
         try:
-            result = {}
-
-            # 1. users
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                cur.execute("""
-                    SELECT u.user_id, u.username, u.status, g.group_name
-                    FROM users u
-                    LEFT JOIN group_s g ON u.group_id = g.group_id
-                    ORDER BY g.group_name, u.username
-                """)
-                result["users"] = cur.fetchall()
-
-            # 2. groups
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                cur.execute(
-                    "SELECT group_id, group_name, description FROM group_s ORDER BY group_name"
-                )
-                result["groups"] = cur.fetchall()
-
-            # 3. permissions
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                cur.execute(
-                    "SELECT perm_id, perm_name FROM permissions ORDER BY perm_id"
-                )
-                result["perms"] = cur.fetchall()
-
-            # 4. group permissions map
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                cur.execute("SELECT group_id, perm_id, allowed FROM group_permissions")
-                result["gp_map"] = cur.fetchall()
-
-            self.finished.emit(result)
-
-        finally:
-            conn.close()
-
-
-class UserDatabase:
-    def __init__(self):
-        self.conn = get_master_connection()
-        self.init_schema()
-
-    def init_schema(self):
-        cur = self.conn.cursor()
-        cur.execute(f"""
-            CREATE TABLE IF NOT EXISTS users (
-               user_id VARCHAR(50) NOT NULL,
-               username VARCHAR(100),
-               password_hash VARCHAR(255),
-               email VARCHAR(255),
-               status VARCHAR(20),
-               SNo INT,
-               created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-               updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-               group_id INT,
-               PRIMARY KEY (user_id),
-               FOREIGN KEY (group_id) REFERENCES group_s(group_id),
-               UNIQUE KEY username (username)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-        """)
-        self.conn.commit()
-
-    def hash_password(self, password):
-        """Generate a bcrypt hash (decoded for storage)."""
-        return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
-
-    def verify_password(self, password, hashed):
-        """Check if password matches hash."""
-        try:
-            return bcrypt.checkpw(password.encode(), hashed.encode())
-        except ValueError:
-            # happens if hashed is invalid
-            return False
-
-    def generate_user_id(self):
-        """Generate next user ID like u00001, u00002 ... based on max existing ID."""
-        cur = self.conn.cursor()
-        cur = self.conn.cursor(pymysql.cursors.DictCursor)  # instead of default cursor
-        cur.execute(
-            "SELECT MAX(CAST(SUBSTRING(user_id,2) AS UNSIGNED)) AS last_id FROM users"
-        )
-        row = cur.fetchone()
-        last_id = row["last_id"]
-
-        if not last_id:
-            return "U00001"
-
-        new_num = last_id + 1
-        return f"U{new_num:05d}"
-
-    def insert_user(self, data: dict):
-        now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-
-        # Set default password and must_change_pwd
-        if "password_hash" not in data:
-            data["password_hash"] = self.hash_password("root")  # default password
-            data["must_change_pwd"] = 1  # force change on first login
-
-        data = {**data, "created_at": now, "updated_at": now}
-        cols = [k for k in data.keys()]
-        vals = [data[k] for k in cols]
-        placeholders = ",".join(["%s"] * len(cols))
-        sql = f"INSERT INTO users ({', '.join(cols)}) VALUES ({placeholders})"
-        cur = self.conn.cursor()
-        cur.execute(sql, vals)
-        self.conn.commit()
-        return cur.lastrowid
-
-    def update_user(self, user_id: str, data: dict):
-        data["updated_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-        set_clause = ", ".join([f"{k}=%s" for k in data.keys()])
-        sql = f"UPDATE users SET {set_clause} WHERE user_id=%s"
-        cur = self.conn.cursor()
-        cur.execute(sql, [*data.values(), user_id])
-        self.conn.commit()
-
-    def fetch_all(self):
-        cur = self.conn.cursor()
-        cur.execute("SELECT * FROM users ORDER BY created_at DESC")
-        return cur.fetchall()
-
-    def export_csv(self, path: str):
-        rows = self.fetch_all()
-        import csv
-
-        with open(path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.writer(f)
-            writer.writerow(ALL_COLUMNS)
-            for r in rows:
-                writer.writerow([r.get(c, "") for c in ALL_COLUMNS])
-
-    def fetch_available_members(self, include_sno=None):
-        cur = self.conn.cursor()
-        if include_sno:
-            sql = """
-            SELECT SNo, CONCAT(SNo, ' - ', Name) AS label
-            FROM memberinfo
-            WHERE (SNo NOT IN (SELECT SNo FROM users WHERE SNo IS NOT NULL)
-                   OR SNo = %s)
-            ORDER BY Name
-            """
-            cur.execute(sql, (include_sno,))
-        else:
-            sql = """
-            SELECT SNo, CONCAT(SNo, ' - ', Name) AS label
-            FROM memberinfo
-            WHERE SNo NOT IN (SELECT SNo FROM users WHERE SNo IS NOT NULL)
-            ORDER BY Name
-            """
-            cur.execute(sql)
-        return cur.fetchall()
-
-    def fetch_groups(self):
-        """Return all group names from group_s table."""
-        cur = self.conn.cursor()
-        cur.execute("SELECT group_name FROM group_s ORDER BY group_id")
-        rows = cur.fetchall()
-        return [r["group_name"] for r in rows]
-
-    def fetch_users_min(self, group_filter=None):
-        cur = self.conn.cursor()
-        if group_filter:
-            cur.execute(
-                "SELECT username,  status, group_name FROM users WHERE  group_name=%s ORDER BY username",
-                (group_filter),
-            )
-
-        else:
-            cur.execute(
-                "SELECT username,  status, group_name FROM users ORDER BY  username"
-            )
-        return cur.fetchall()
-
-    def validate_password(self, pwd):
-        if len(pwd) < 8:
-            return "Password must be at least 8 characters"
-        if not any(c.isdigit() for c in pwd):
-            return "Password must include a number"
-        return None
-
-    def add_permission(self, perm_name: str):
-        conn = get_master_connection()
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO permissions (perm_name) VALUES (%s)",
-                    (perm_name.strip(),),
-                )
-                conn.commit()
+            data = UserService.load_startup_data()
+            self.finished.emit(data)
         except Exception as e:
-            raise e
-        finally:
-            conn.close()
+            self.failed.emit(str(e))
+
+
+# ============================================================
+# PERMISSION DIALOG
+# ============================================================
+class PermissionDialog(QDialog):
+
+    def __init__(self, parent=None):
+
+        super().__init__(parent)
+        self.setWindowTitle("Add Permission")
+        self.resize(400, 300)
+        layout = QVBoxLayout(self)
+
+        # ----------------------------------------------------
+        # Permission name
+        # ----------------------------------------------------
+        layout.addWidget(QLabel("Permission Name"))
+        self.name_input = QLineEdit()
+        self.name_input.setPlaceholderText("e.g. Create Group")
+        layout.addWidget(self.name_input)
+
+        # ----------------------------------------------------
+        # UI type
+        # ----------------------------------------------------
+
+        layout.addWidget(QLabel("UI Type"))
+        self.ui_type_combo = QComboBox()
+        self.ui_type_combo.addItems(
+            [
+                "Button",
+                "Tab",
+                "Window",
+                "Widget",
+            ]
+        )
+
+        layout.addWidget(self.ui_type_combo)
+
+        # ----------------------------------------------------
+        # UI key
+        # ----------------------------------------------------
+        layout.addWidget(QLabel("UI Key"))
+        self.ui_key_input = QLineEdit()
+        self.ui_key_input.setPlaceholderText("e.g. create_grp")
+        layout.addWidget(self.ui_key_input)
+
+        # ----------------------------------------------------
+        # Category
+        # ----------------------------------------------------
+
+        layout.addWidget(QLabel("Category"))
+
+        self.category_input = QLineEdit()
+
+        self.category_input.setPlaceholderText("e.g. administration")
+        layout.addWidget(self.category_input)
+        # ----------------------------------------------------
+        # Buttons
+        # ----------------------------------------------------
+
+        button_layout = QHBoxLayout()
+
+        cancel_btn = QPushButton("Cancel")
+
+        save_btn = QPushButton("Save")
+
+        save_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #4CAF50;
+                color: white;
+                border-radius: 6px;
+                padding: 7px 15px;
+            }
+
+            QPushButton:hover {
+                background-color: #45a049;
+            }
+        """)
+
+        cancel_btn.clicked.connect(self.reject)
+        save_btn.clicked.connect(self.accept)
+        button_layout.addWidget(cancel_btn)
+        button_layout.addWidget(save_btn)
+        layout.addLayout(button_layout)
+
+    def get_data(self):
+
+        return {
+            "name": self.name_input.text().strip(),
+            "ui_type": self.ui_type_combo.currentText(),
+            "ui_key": self.ui_key_input.text().strip(),
+            "category": self.category_input.text().strip(),
+        }
+
+
+# ============================================================
+# USER MANAGEMENT WINDOW
+# ============================================================
 
 
 class UserManagementWindow(QWidget):
-    def __init__(self, user, parent=None):
-        super().__init__(parent)
-        try:
-            self.db = UserDatabase()
-            self.user = user
-            self.user_id = user["user_id"]
-            self.setWindowTitle("User Management")
-            self.setMinimumSize(900, 600)
-            self.setWindowIcon(QIcon(resource_path("icons/sacc.ico")))
-            self.ui_registry = {}
-            self.setup_ui()
-            self.setEnabled(False)
-            QTimer.singleShot(0, self.load_user_worker)
 
-        except Exception as e:
-            QMessageBox.critical(
-                None, "Startup Error", f"Failed to load User Management:\n{e}"
-            )
-            raise
+    def __init__(self, user, parent=None):
+
+        super().__init__(parent)
+
+        self.user = user
+        self.user_id = user.get("user_id")
+
+        user_group = UserService.get_user_group(self.user_id)
+
+        self.is_admin_user = (
+            user_group
+            and (user_group.get("group_name") or "").strip().lower() == "admin"
+        )
+
+        self.cached_users = []
+        self.groups = []
+        self.permissions = []
+        self.group_permissions = []
+
+        self.setWindowTitle("User Management")
+        self.setMinimumSize(1000, 650)
+        self.setWindowIcon(QIcon(resource_path("icons/sacc.ico")))
+        self.setup_ui()
+        self.setEnabled(False)
+        QTimer.singleShot(0, self.load_user_worker)
+
+    # ========================================================
+    # UI
+    # ========================================================
 
     def setup_ui(self):
+
         main_layout = QVBoxLayout(self)
 
-        # ---------------- FORM SECTION ----------------
-        form_widget = QWidget()
-        grid = QGridLayout()
-        grid.setSpacing(10)
-        form_widget.setLayout(grid)
+        # ====================================================
+        # FORM
+        # ====================================================
 
-        input_width, input_height = 200, 28
+        form_widget = QWidget()
+        grid = QGridLayout(form_widget)
+        grid.setSpacing(10)
+
+        input_width = 220
+        input_height = 30
 
         # Username
         grid.addWidget(QLabel("Username:"), 0, 0)
         self.username_input = QLineEdit()
         self.username_input.setFixedSize(input_width, input_height)
         grid.addWidget(self.username_input, 0, 1)
-
-        # Full Name
+        # Full name
         grid.addWidget(QLabel("Full Name:"), 1, 0)
         self.fullname_input = QLineEdit()
         self.fullname_input.setFixedSize(input_width, input_height)
@@ -347,874 +234,902 @@ class UserManagementWindow(QWidget):
         # Status
         grid.addWidget(QLabel("Status:"), 2, 2)
         self.status_combo = QComboBox()
-        self.status_combo.addItems(["Active", "Inactive"])
+        self.status_combo.addItems(
+            [
+                "Active",
+                "Inactive",
+            ]
+        )
+
         self.status_combo.setFixedSize(input_width, input_height)
         grid.addWidget(self.status_combo, 2, 3)
-
         main_layout.addWidget(form_widget)
 
-        # Buttons
-        btn_layout = QHBoxLayout()
+        # ====================================================
+        # FORM BUTTONS
+        # ====================================================
+
+        button_layout = QHBoxLayout()
+        button_layout.addStretch()
         self.clear_btn = QPushButton("Clear Form")
         self.save_btn = QPushButton("Save User")
-        # Save Permission (green)
-        self.save_btn.setStyleSheet("""
+        self.clear_btn.setStyleSheet("""
             QPushButton {
-                background-color: #4CAF50;color: white;border-radius: 6px; padding: 6px 12px;
+                background-color: #e74c3c;
+                color: white;
+                border-radius: 6px;
+                padding: 7px 15px;
             }
+
             QPushButton:hover {
-                background-color: #45a049;
+                background-color: #c0392b;
             }
         """)
 
-        # Clear Permission (red)
-        self.clear_btn.setStyleSheet("""
+        self.save_btn.setStyleSheet("""
             QPushButton {
-                background-color: #e74c3c; color: white; border-radius: 6px; padding: 6px 12px;
+                background-color: #4CAF50;
+                color: white;
+                border-radius: 6px;
+                padding: 7px 15px;
             }
+
             QPushButton:hover {
-                background-color: #c0392b;
+                background-color: #45a049;
             }
         """)
 
         self.clear_btn.clicked.connect(self.clear_form)
         self.save_btn.clicked.connect(self.save_user)
-        btn_layout.addStretch()
-        btn_layout.addWidget(self.clear_btn)
-        btn_layout.addWidget(self.save_btn)
-        main_layout.addLayout(btn_layout)
+        button_layout.addWidget(self.clear_btn)
+        button_layout.addWidget(self.save_btn)
+        main_layout.addLayout(button_layout)
+
+        # ====================================================
+        # TABS
+        # ====================================================
 
         self.tabs = QTabWidget()
 
-        # === TAB 1: USERS IN GROUP ===
-        users_tab_layout = QVBoxLayout()
+        # self.create_users_tab()
+        # self.create_groups_tab()
 
-        # --- Search bar above table ---
+        # ---------------------------------------------------------
+        # Users in Group - available to all authorized users
+        # ---------------------------------------------------------
+
+        self.create_users_tab()
+
+        # ---------------------------------------------------------
+        # Admin-only tabs
+        # ---------------------------------------------------------
+
+        if self.is_admin_user:
+
+            self.create_groups_tab()
+
+            # SACCO Allocation
+            self.sacco_allocation_tab = UserSaccoAllocationPage(
+                current_user=self.user,
+                parent=self,
+            )
+
+            self.tabs.addTab(self.sacco_allocation_tab, "SACCO Allocation")
+
+        main_layout.addWidget(self.tabs)
+
+    def is_admin(self):
+        """Return True if the logged-in user belongs to the Admin group."""
+
+        group = self.user.get("group_name") or self.user.get("group") or ""
+
+        return group.strip().lower() == "Admin"
+
+    # ========================================================
+    # USERS TAB
+    # ========================================================
+
+    def create_users_tab(self):
+
+        layout = QVBoxLayout()
+
+        # Search
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Search user...")
+        self.search_input.setPlaceholderText("Search username or group...")
         self.search_input.textChanged.connect(self.filter_users)
-        users_tab_layout.addWidget(self.search_input)
-
-        # --- Table ---
+        layout.addWidget(self.search_input)
+        # Table
         self.users_in_group_table = QTableWidget(0, 3)
         self.users_in_group_table.setHorizontalHeaderLabels(
-            ["Username", "Group Name", "Status"]
+            [
+                "Username",
+                "Group Name",
+                "Status",
+            ]
         )
+
         self.users_in_group_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.Stretch
         )
-        self.users_in_group_table.verticalHeader().setVisible(False)
-        self.users_in_group_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.users_in_group_table.setSizeAdjustPolicy(QAbstractScrollArea.AdjustIgnored)
-        self.users_in_group_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.users_in_group_table.setEditTriggers(QAbstractItemView.DoubleClicked)
-        self.users_in_group_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.users_in_group_table.itemChanged.connect(self.mark_edited_cell)
-        users_tab_layout.addWidget(self.users_in_group_table)
 
-        # --- Buttons below table ---
-        user_group_btn_layout = QHBoxLayout()
+        self.users_in_group_table.verticalHeader().setVisible(False)
+        self.users_in_group_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.users_in_group_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.users_in_group_table.setEditTriggers(QAbstractItemView.DoubleClicked)
+        self.users_in_group_table.itemChanged.connect(self.mark_edited_cell)
+
+        layout.addWidget(self.users_in_group_table)
+
+        # Buttons
+        button_layout = QHBoxLayout()
+        button_layout.addStretch()
         self.save_user_changes_btn = QPushButton("Save Changes")
         self.delete_user_btn = QPushButton("Delete User")
         self.save_user_changes_btn.setStyleSheet("""
             QPushButton {
-                background-color: #4CAF50; color: white; border-radius: 6px; padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background-color: #45a049;
+                background-color: #4CAF50;
+                color: white;
+                border-radius: 6px;
+                padding: 7px 15px;
             }
         """)
 
-        # Clear Permission (red)
         self.delete_user_btn.setStyleSheet("""
             QPushButton {
-                background-color: #e74c3c; color: white;border-radius: 6px; padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background-color: #c0392b;
+                background-color: #e74c3c;
+                color: white;
+                border-radius: 6px;
+                padding: 7px 15px;
             }
         """)
-        user_group_btn_layout.addStretch()
-        user_group_btn_layout.addWidget(self.save_user_changes_btn)
-        user_group_btn_layout.addWidget(self.delete_user_btn)
-        users_tab_layout.addLayout(user_group_btn_layout)
-
-        # --- Create and add tab ---
-        users_tab = QWidget()
-        users_tab.setLayout(users_tab_layout)
-        self.tabs.addTab(users_tab, "Users in Group")
 
         self.save_user_changes_btn.clicked.connect(self.save_user_changes)
         self.delete_user_btn.clicked.connect(self.delete_user)
+        button_layout.addWidget(self.save_user_changes_btn)
+        button_layout.addWidget(self.delete_user_btn)
+        layout.addLayout(button_layout)
+        tab = QWidget()
+        tab.setLayout(layout)
 
-        # === TAB 2: GROUPS AVAILABLE ===
+        self.tabs.addTab(tab, "Users in Group")
+
+    # ========================================================
+    # GROUPS TAB
+    # ========================================================
+    def create_groups_tab(self):
+
+        layout = QVBoxLayout()
         self.groups_available_table = QTableWidget()
-        self.groups_available_table.setColumnCount(0)
         self.groups_available_table.verticalHeader().setVisible(False)
-
         self.groups_available_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.groups_available_table.setSizeAdjustPolicy(
             QAbstractScrollArea.AdjustIgnored
         )
 
-        header = self.groups_available_table.horizontalHeader()
+        layout.addWidget(self.groups_available_table)
 
-        # Fill permission columns with YES/NO dropdowns
-        self.groups_available_table.cellChanged.connect(self.handle_perm_edit)
-
-        groups_tab_layout = QVBoxLayout()
-        groups_tab_layout.addWidget(self.groups_available_table)
-
-        group_btn_layout = QHBoxLayout()
-
-        self.add_perm_btn = QPushButton("➕ Add Perm")
-        self.delete_perm_btn = QPushButton("❌ Delete Perm")
+        # Buttons
+        button_layout = QHBoxLayout()
+        button_layout.addStretch()
+        self.add_perm_btn = QPushButton("➕ Add Permission")
+        self.delete_perm_btn = QPushButton("❌ Delete Permission")
         self.add_group_btn = QPushButton("🅖 Add Group")
         self.save_group_btn = QPushButton("💾 Save")
         self.del_group_btn = QPushButton("🗑 Delete Group")
-
-        self.add_group_btn.clicked.connect(self.add_group)
-
-        self.delete_perm_btn.clicked.connect(self.delete_permission)
-        self.save_group_btn.clicked.connect(self.save_group_changes)
-        self.del_group_btn.clicked.connect(self.delete_group)
-        # self.add_perm_btn.clicked.connect(self.add_permission)
-
-        # Add Permission (green)
         self.add_perm_btn.setStyleSheet("""
             QPushButton {
-                background-color: #4CAF50; color: white;border-radius: 6px;padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background-color: #45a049;
+                background-color: #4CAF50;
+                color: white;
+                padding: 7px 12px;
             }
         """)
 
-        # Delete Permission (red)
         self.delete_perm_btn.setStyleSheet("""
             QPushButton {
-                background-color: #e74c3c; color: white;border-radius: 6px;padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background-color: #c0392b;
+                background-color: #e74c3c;
+                color: white;
+                padding: 7px 12px;
             }
         """)
 
-        # Add Group (blue)
         self.add_group_btn.setStyleSheet("""
             QPushButton {
-                background-color: #3498db; color: white; border-radius: 6px; padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background-color: #2980b9;
+                background-color: #3498db;
+                color: white;
+                padding: 7px 12px;
             }
         """)
 
-        # Save Changes (amber)
         self.save_group_btn.setStyleSheet("""
             QPushButton {
-                background-color: #f39c12; color: black; border-radius: 6px; padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background-color: #d68910;
+                background-color: #f39c12;
+                color: black;
+                padding: 7px 12px;
             }
         """)
 
-        # Delete Group (dark red)
         self.del_group_btn.setStyleSheet("""
             QPushButton {
-                background-color: #922b21; color: white; border-radius: 6px; padding: 6px 12px;
-            }
-            QPushButton:hover {
-                background-color: #7b241c;
+                background-color: #922b21;
+                color: white;
+                padding: 7px 12px;
             }
         """)
 
-        for btn in [
+        self.add_perm_btn.clicked.connect(self.add_permission)
+        self.delete_perm_btn.clicked.connect(self.delete_permission)
+        self.add_group_btn.clicked.connect(self.add_group)
+        self.save_group_btn.clicked.connect(self.save_group_changes)
+        self.del_group_btn.clicked.connect(self.delete_group)
+
+        for button in [
             self.add_perm_btn,
             self.delete_perm_btn,
             self.add_group_btn,
             self.save_group_btn,
             self.del_group_btn,
         ]:
-            btn.setMinimumHeight(32)
-            btn.setCursor(Qt.PointingHandCursor)  # nice UX
+            button.setMinimumHeight(32)
+            button.setCursor(Qt.PointingHandCursor)
 
-        group_btn_layout.setSpacing(10)
-        group_btn_layout.addStretch()  # pushes buttons to the right
-        group_btn_layout.addWidget(self.add_perm_btn)
-        group_btn_layout.addWidget(self.delete_perm_btn)
-        group_btn_layout.addWidget(self.add_group_btn)
-        group_btn_layout.addWidget(self.save_group_btn)
-        group_btn_layout.addWidget(self.del_group_btn)
+        button_layout.addWidget(self.add_perm_btn)
+        button_layout.addWidget(self.delete_perm_btn)
+        button_layout.addWidget(self.add_group_btn)
+        button_layout.addWidget(self.save_group_btn)
+        button_layout.addWidget(self.del_group_btn)
 
-        groups_tab_layout.addLayout(group_btn_layout)
+        layout.addLayout(button_layout)
+        tab = QWidget()
+        tab.setLayout(layout)
+        self.tabs.addTab(tab, "Groups Available")
 
-        groups_tab = QWidget()
-        groups_tab.setLayout(groups_tab_layout)
-
-        # Add Tabs
-        self.tabs.addTab(users_tab, "Users in Group")
-        self.tabs.addTab(groups_tab, "Groups Available")
-
-        main_layout.addWidget(self.tabs)
-
+    # ========================================================
+    # LOAD DATA
+    # ========================================================
     def load_user_worker(self):
-        self.worker = UserManagementStartupWorker(self.user_id)
+        self.worker = UserManagementStartupWorker()
         self.worker.finished.connect(self.on_startup_loaded)
+        self.worker.failed.connect(self.on_startup_failed)
         self.worker.start()
 
+    def on_startup_failed(self, error):
+        self.setEnabled(True)
+        QMessageBox.critical(
+            self, "Startup Error", f"Failed to load User Management:\n\n{error}"
+        )
+
     def on_startup_loaded(self, data):
-        self.cached_users = data["users"]
-        # self._populate_users(self.cached_users)
-        self.reload_users()
+        self.cached_users = data.get("users", [])
+        self.groups = data.get("groups", [])
+        self.permissions = data.get("perms", [])
 
-        # GROUP COMBO
-        self.group_combo.clear()
-        self.group_combo.addItems([g["group_name"] for g in data["groups"]])
+        self.group_permissions = data.get("gp_map", [])
 
-        # GROUPS TABLE
-        self._populate_groups(data["groups"], data["perms"], data["gp_map"])
+        # Group combo is needed for user management
+        self.load_group_combo()
+
+        # Users tab is available to authorized users
+        self._populate_users(self.cached_users)
+
+        # Groups tab is Admin-only
+        if self.is_admin_user:
+            self._populate_groups(self.groups, self.permissions, self.group_permissions)
 
         self.setEnabled(True)
 
+    # ========================================================
+    # GROUP COMBO
+    # ========================================================
+
+    def load_group_combo(self):
+        self.group_combo.clear()
+        self.group_combo.addItem("")
+        for group in self.groups:
+
+            self.group_combo.addItem(group["group_name"])
+
+    # ========================================================
+    # ADD USER
+    # ========================================================
+
+    def save_user(self):
+        username = self.username_input.text().strip()
+        fullname = self.fullname_input.text().strip()
+        email = self.email_input.text().strip()
+        group_name = self.group_combo.currentText().strip()
+        status = self.status_combo.currentText().strip()
+
+        if not username:
+            QMessageBox.warning(self, "Missing Information", "Username is required.")
+
+            return
+
+        group_id = None
+
+        if group_name:
+
+            group = UserService.get_group_by_name(group_name)
+
+            if not group:
+
+                QMessageBox.warning(
+                    self, "Invalid Group", f"Group '{group_name}' was not found."
+                )
+
+                return
+
+            group_id = group["group_id"]
+
+        try:
+
+            result = UserService.create_user(
+                {
+                    "username": username,
+                    "email": email,
+                    "status": status or "Active",
+                    "group_id": group_id,
+                    "SNo": None,
+                    "created_by": self.user.get("username"),
+                }
+            )
+
+            QMessageBox.information(
+                self,
+                "User Created",
+                (
+                    f"User '{username}' created successfully.\n\n"
+                    f"User ID: {result['user_id']}\n"
+                    f"Default password: root\n\n"
+                    "The user must change the password "
+                    "during the first login."
+                ),
+            )
+
+            self.clear_form()
+
+            self.reload_users()
+
+        except Exception as e:
+
+            QMessageBox.critical(self, "Error", f"Could not save user:\n\n{e}")
+
+    # ========================================================
+    # CLEAR FORM
+    # ========================================================
+
+    def clear_form(self):
+
+        self.username_input.clear()
+        self.fullname_input.clear()
+        self.email_input.clear()
+
+        self.group_combo.setCurrentIndex(0)
+
+        self.status_combo.setCurrentIndex(0)
+
+    # ========================================================
+    # USERS TABLE
+    # ========================================================
+
+    def _populate_users(self, users):
+        self.users_in_group_table.setRowCount(0)
+        group_names = sorted({u["group_name"] for u in users if u.get("group_name")})
+
+        for user in users:
+
+            row = self.users_in_group_table.rowCount()
+            self.users_in_group_table.insertRow(row)
+
+            # Username
+            username_item = QTableWidgetItem(user["username"])
+            username_item.setData(Qt.UserRole, user["user_id"])
+            username_item.setFlags(username_item.flags() | Qt.ItemIsEditable)
+            self.users_in_group_table.setItem(row, 0, username_item)
+
+            # Group
+            group_combo = QComboBox()
+            group_combo.addItems(group_names)
+            group_combo.setCurrentText(user.get("group_name") or "")
+            self.users_in_group_table.setCellWidget(row, 1, group_combo)
+
+            # Status
+            status_combo = QComboBox()
+
+            status_combo.addItems(
+                [
+                    "Active",
+                    "Inactive",
+                    "Dormant",
+                ]
+            )
+
+            current_status = user.get("status") or "Active"
+
+            status_combo.setCurrentText(current_status)
+
+            self.users_in_group_table.setCellWidget(row, 2, status_combo)
+
+    # ========================================================
+    # RELOAD USERS
+    # ========================================================
+
+    def reload_users(self):
+
+        try:
+            self.cached_users = UserService.get_users()
+            self._populate_users(self.cached_users)
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to reload users:\n\n{e}")
+
+    # ========================================================
+    # SEARCH
+    # ========================================================
+
+    def filter_users(self, text):
+        text = text.lower().strip()
+        for row in range(self.users_in_group_table.rowCount()):
+            username_item = self.users_in_group_table.item(row, 0)
+            group_combo = self.users_in_group_table.cellWidget(row, 1)
+            username = username_item.text().lower() if username_item else ""
+            group = group_combo.currentText().lower() if group_combo else ""
+            match = text in username or text in group
+            self.users_in_group_table.setRowHidden(row, not match)
+
+    # ========================================================
+    # SAVE USER CHANGES
+    # ========================================================
+
+    def save_user_changes(self):
+
+        row = self.users_in_group_table.currentRow()
+        if row < 0:
+            QMessageBox.warning(self, "No Selection", "Please select a user.")
+            return
+
+        username_item = self.users_in_group_table.item(row, 0)
+        user_id = username_item.data(Qt.UserRole)
+        username = username_item.text().strip()
+        group_combo = self.users_in_group_table.cellWidget(row, 1)
+        status_combo = self.users_in_group_table.cellWidget(row, 2)
+        group_name = group_combo.currentText().strip()
+        status = status_combo.currentText().strip()
+
+        if not username:
+            QMessageBox.warning(self, "Invalid Username", "Username cannot be empty.")
+            return
+        group = UserService.get_group_by_name(group_name)
+        if not group:
+            QMessageBox.warning(
+                self, "Invalid Group", f"Group '{group_name}' does not exist."
+            )
+            return
+
+        confirm = QMessageBox.question(
+            self, "Confirm", "Save these changes?", QMessageBox.Yes | QMessageBox.No
+        )
+
+        if confirm != QMessageBox.Yes:
+            return
+
+        try:
+
+            UserService.update_user(
+                user_id,
+                username,
+                group["group_id"],
+                status,
+            )
+
+            QMessageBox.information(
+                self, "Success", f"User '{username}' updated successfully."
+            )
+
+            self.reload_users()
+
+        except Exception as e:
+
+            QMessageBox.critical(self, "Error", f"Failed to update user:\n\n{e}")
+
+    # ========================================================
+    # DELETE USER
+    # ========================================================
+
+    def delete_user(self):
+
+        row = self.users_in_group_table.currentRow()
+
+        if row < 0:
+
+            QMessageBox.warning(self, "No Selection", "Please select a user.")
+
+            return
+
+        username_item = self.users_in_group_table.item(row, 0)
+        username = username_item.text()
+        user_id = username_item.data(Qt.UserRole)
+        confirm = QMessageBox.question(
+            self,
+            "Confirm Delete",
+            (f"Are you sure you want to delete " f"user '{username}'?"),
+            QMessageBox.Yes | QMessageBox.No,
+        )
+
+        if confirm != QMessageBox.Yes:
+            return
+
+        try:
+
+            UserService.delete_user(user_id)
+            QMessageBox.information(
+                self, "Deleted", f"User '{username}' deleted successfully."
+            )
+
+            self.reload_users()
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to delete user:\n\n{e}")
+
+    # ========================================================
+    # EDIT HIGHLIGHT
+    # ========================================================
+
+    def mark_edited_cell(self, item):
+        item.setBackground(QColor("#fff3b0"))
+
+    # ========================================================
+    # GROUP TABLE
+    # ========================================================
+
+    def _populate_groups(self, groups, permissions, gp_map):
+
+        table = self.groups_available_table
+        table.blockSignals(True)
+        table.clearContents()
+        table.setRowCount(0)
+        table.setColumnCount(3 + len(permissions))
+
+        headers = [
+            "Grp ID",
+            "Group Name",
+            "Description",
+        ]
+
+        headers += [permission["perm_name"] for permission in permissions]
+        table.setHorizontalHeaderLabels(headers)
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+
+        for column in range(3, table.columnCount()):
+            header.setSectionResizeMode(column, QHeaderView.Interactive)
+
+        # ----------------------------------------------------
+        # Permission lookup
+        # ----------------------------------------------------
+
+        gp_lookup = {
+            (row["group_id"], row["perm_id"]): row["allowed"] for row in gp_map
+        }
+
+        # ----------------------------------------------------
+        # Populate
+        # ----------------------------------------------------
+
+        for group in groups:
+
+            row = table.rowCount()
+
+            table.insertRow(row)
+
+            # Group ID
+            item = QTableWidgetItem(str(group["group_id"]))
+
+            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+
+            table.setItem(row, 0, item)
+            # Group name
+            table.setItem(row, 1, QTableWidgetItem(group["group_name"]))
+            # Description
+            table.setItem(row, 2, QTableWidgetItem(group.get("description") or ""))
+            # Permissions
+            for index, permission in enumerate(permissions):
+                combo = QComboBox()
+                combo.addItems(
+                    [
+                        "NO",
+                        "YES",
+                    ]
+                )
+
+                allowed = gp_lookup.get((group["group_id"], permission["perm_id"]), 0)
+                combo.setCurrentText("YES" if allowed else "NO")
+                table.setCellWidget(row, 3 + index, combo)
+        table.blockSignals(False)
+        table.resizeColumnsToContents()
+        table.viewport().update()
+
+    # ========================================================
+    # ADD GROUP
+    # ========================================================
+
+    def add_group(self):
+
+        name, ok = QInputDialog.getText(self, "New Group", "Enter Group Name:")
+
+        if not ok or not name.strip():
+            return
+
+        description, ok = QInputDialog.getText(
+            self, "Group Description", "Enter Description:"
+        )
+
+        if not ok:
+            description = ""
+
+        try:
+
+            UserService.create_group(name, description)
+            QMessageBox.information(self, "Success", f"Group '{name}' added.")
+            self.reload_management_data()
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to add group:\n\n{e}")
+
+    # ========================================================
+    # DELETE GROUP
+    # ========================================================
+
+    def delete_group(self):
+
+        row = self.groups_available_table.currentRow()
+
+        if row < 0:
+
+            QMessageBox.warning(self, "No Selection", "Please select a group.")
+
+            return
+
+        gid_item = self.groups_available_table.item(row, 0)
+        name_item = self.groups_available_table.item(row, 1)
+        group_id = int(gid_item.text())
+        group_name = name_item.text()
+        confirm = QMessageBox.question(
+            self,
+            "Confirm Delete",
+            (f"Are you sure you want to delete " f"group '{group_name}'?"),
+            QMessageBox.Yes | QMessageBox.No,
+        )
+
+        if confirm != QMessageBox.Yes:
+            return
+
+        try:
+
+            UserService.delete_group(group_id)
+            QMessageBox.information(self, "Deleted", f"Group '{group_name}' deleted.")
+            self.reload_management_data()
+
+        except Exception as e:
+
+            QMessageBox.critical(self, "Error", f"Could not delete group:\n\n{e}")
+
+    # ========================================================
+    # ADD PERMISSION
+    # ========================================================
+
     def add_permission(self):
+
         dialog = PermissionDialog(self)
 
-        if dialog.exec() != QDialog.Accepted:
+        if dialog.exec_() != QDialog.Accepted:
             return
 
         data = dialog.get_data()
 
         if not data["name"]:
+
             QMessageBox.warning(self, "Error", "Permission name is required.")
+
             return
 
-        conn = get_master_connection()
         try:
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
 
-                cur.execute(
-                    """
-                    INSERT INTO permissions 
-                    (perm_name, ui_element, action_type, category)
-                    VALUES (%s, %s, %s, %s)
-                """,
-                    (
-                        data["name"],
-                        data["ui_key"],  # MUST match ui_registry
-                        data["ui_type"],
-                        data["category"],
-                    ),
-                )
+            UserService.create_permission(
+                name=data["name"],
+                ui_key=data["ui_key"],
+                ui_type=data["ui_type"],
+                category=data["category"],
+            )
 
-                perm_id = cur.lastrowid
+            QMessageBox.information(self, "Success", "Permission created successfully.")
 
-                # assign default NO to all groups
-                cur.execute("SELECT group_id FROM group_s")
-                for g in cur.fetchall():
-                    cur.execute(
-                        """
-                        INSERT INTO group_permissions (group_id, perm_id, allowed)
-                        VALUES (%s, %s, 0)
-                    """,
-                        (g["group_id"], perm_id),
-                    )
-
-            conn.commit()
-
-            QMessageBox.information(self, "Success", "Permission created.")
-            self._populate_groups()
+            self.reload_management_data()
 
         except Exception as e:
-            conn.rollback()
-            QMessageBox.critical(self, "Error", str(e))
 
-        finally:
-            conn.close()
+            QMessageBox.critical(self, "Error", f"Could not create permission:\n\n{e}")
+
+    # ========================================================
+    # DELETE PERMISSION
+    # ========================================================
 
     def delete_permission(self):
-        col = self.groups_available_table.currentColumn()
 
-        # First 3 columns are not permissions
-        if col < 3:
+        column = self.groups_available_table.currentColumn()
+
+        if column < 3:
+
             QMessageBox.warning(
-                self,
-                "Invalid Selection",
-                "Please select a permission column to delete.",
+                self, "Invalid Selection", "Select a permission column first."
             )
+
             return
 
-        # Get permission name from header
-        perm_name = self.groups_available_table.horizontalHeaderItem(col).text()
+        header_item = self.groups_available_table.horizontalHeaderItem(column)
+
+        if not header_item:
+            return
+
+        permission_name = header_item.text()
 
         confirm = QMessageBox.question(
             self,
             "Confirm Delete",
-            f"Delete permission '{perm_name}'?\nThis will remove it from all groups.",
+            (
+                f"Delete permission "
+                f"'{permission_name}'?\n\n"
+                "It will be removed from all groups."
+            ),
             QMessageBox.Yes | QMessageBox.No,
         )
 
-        if confirm == QMessageBox.No:
+        if confirm != QMessageBox.Yes:
             return
 
-        conn = get_master_connection()
         try:
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                # Get perm_id
-                cur.execute(
-                    "SELECT perm_id FROM permissions WHERE perm_name=%s", (perm_name,)
-                )
-                row = cur.fetchone()
 
-                if not row:
-                    QMessageBox.warning(self, "Error", "Permission not found.")
-                    return
-
-                perm_id = row["perm_id"]
-
-                # Delete from group_permissions FIRST (if no cascade)
-                cur.execute(
-                    "DELETE FROM group_permissions WHERE perm_id=%s", (perm_id,)
-                )
-
-                # Delete from permissions
-                cur.execute("DELETE FROM permissions WHERE perm_id=%s", (perm_id,))
-
-            conn.commit()
+            UserService.delete_permission(permission_name)
 
             QMessageBox.information(
-                self, "Deleted", f"Permission '{perm_name}' removed."
+                self, "Deleted", f"Permission '{permission_name}' deleted."
             )
 
-            # Reload UI
-            self._populate_groups()
+            self.reload_management_data()
 
         except Exception as e:
-            conn.rollback()
-            QMessageBox.critical(self, "Error", f"Failed to delete permission:\n{e}")
-        finally:
-            conn.close()
 
-    def clear_form(self):
-        self.username_input.clear()
-        # self.password_input.clear()
-        self.fullname_input.clear()
-        self.email_input.clear()
-        self.group_combo.setCurrentIndex(-1)
-        self.status_combo.setCurrentIndex(-1)
+            QMessageBox.critical(self, "Error", f"Failed to delete permission:\n\n{e}")
 
-    def add_group(self):
-        """Prompt for new group name and insert it."""
-
-        name, ok = QInputDialog.getText(self, "New Group", "Enter Group Name:")
-        if not ok or not name.strip():
-            return
-
-        desc, ok2 = QInputDialog.getText(
-            self, "Group Description", "Enter Description:"
-        )
-        if not ok2:
-            desc = ""
-
-        conn = get_master_connection()
-        try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO group_s (group_name, description) VALUES (%s, %s)",
-                    (name.strip(), desc.strip()),
-                )
-                conn.commit()
-            QMessageBox.information(self, "Success", f"Group '{name}' added.")
-            self.load_group_combo()
-            self.group_combo.addItem(name.strip())  # also update group selector
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to add group:\n{e}")
-        finally:
-            conn.close()
-
-    def save_user(self):
-        """Add and save a new user to the database."""
-        uname = self.username_input.text().strip()
-        # pwd = self.password_input.text().strip()
-        fname = self.fullname_input.text().strip()
-        email = self.email_input.text().strip()
-        gname = self.group_combo.currentText().strip()
-
-        if not uname:
-            QMessageBox.warning(self, "Missing Info", "Username is required.")
-            return
-
-        try:
-            uid = self.db.generate_user_id()
-            # Resolve group_id from group name
-            conn = get_master_connection()
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                cur.execute(
-                    "SELECT group_id FROM group_s WHERE group_name=%s", (gname,)
-                )
-                row = cur.fetchone()
-                group_id = row["group_id"] if row else None
-
-            data = {
-                "user_id": uid,
-                "username": uname,
-                "email": email,
-                "status": "Active",
-                "group_id": group_id,
-                "SNo": None,
-                "created_by": self.user["username"],
-            }
-
-            self.db.insert_user(data)
-
-            QMessageBox.information(
-                self,
-                "User Created",
-                f"User '{uname}' created.\nDefault password is: root\nUser must change password on first login.",
-            )
-            self.clear_form()
-            self.reload_users()
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not save user:\n{e}")
-
-    def _populate_groups(self, groups, perms, gp_map):
-
-        self.groups_available_table.setRowCount(0)
-        self.groups_available_table.setColumnCount(
-            3 + len(perms)
-        )  # ID, Name, Desc + perms
-        headers = ["Grp ID", "Group Name", "Description"] + [
-            p["perm_name"] for p in perms
-        ]
-        self.groups_available_table.setHorizontalHeaderLabels(headers)
-
-        # ✅ IMPORTANT: enable horizontal scrolling behavior
-        header = self.groups_available_table.horizontalHeader()
-        # First columns (fixed size)
-        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-
-        header.setStyleSheet("""
-            QHeaderView::section {
-                border-bottom: 1px solid #dcdcdc;  /* Light gray line */
-                background-color: #f7f7f7;         /* Optional: subtle background */
-                padding: 4px;
-            }
-        """)
-
-        # Permission columns (scrollable)
-        for i in range(3, self.groups_available_table.columnCount()):
-            header.setSectionResizeMode(i, QHeaderView.Interactive)
-        # 🔥 build fast lookup table
-        gp_lookup = {(g["group_id"], g["perm_id"]): g["allowed"] for g in gp_map}
-        self.groups_available_table.setUpdatesEnabled(False)
-        self.groups_available_table.blockSignals(True)
-        self.groups_available_table.setRowCount(0)
-
-        for g in groups:
-
-            row = self.groups_available_table.rowCount()
-            self.groups_available_table.insertRow(row)
-
-            # ID
-            item = QTableWidgetItem(str(g["group_id"]))
-            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-            self.groups_available_table.setItem(row, 0, item)
-
-            # Name
-            self.groups_available_table.setItem(
-                row, 1, QTableWidgetItem(g["group_name"])
-            )
-
-            # Description
-            self.groups_available_table.setItem(
-                row, 2, QTableWidgetItem(g["description"] or "")
-            )
-
-            # Permissions
-            for i, p in enumerate(perms):
-                combo = QComboBox()
-                combo.addItems(["NO", "YES"])
-
-                allowed = gp_lookup.get((g["group_id"], p["perm_id"]), 0)
-
-                combo.setCurrentText("YES" if allowed else "NO")
-                self.groups_available_table.setCellWidget(row, 3 + i, combo)
-
-        self.groups_available_table.blockSignals(False)
-        self.groups_available_table.setUpdatesEnabled(True)
-        self.groups_available_table.resizeColumnsToContents()
-        self.groups_available_table.viewport().update()
-        self.groups_available_table.update()
-
-    def delete_user(self):
-        """Delete the selected user from the database."""
-        row = self.users_in_group_table.currentRow()
-        if row < 0:
-            QMessageBox.warning(self, "No Selection", "Please select a user to delete.")
-            return
-
-        uname = self.users_in_group_table.item(row, 0).text()
-        uid = self.users_in_group_table.item(row, 0).data(Qt.UserRole)
-        print("UID:", uid)
-        conn = get_master_connection()
-        try:
-            with conn.cursor() as cur:
-                # 🔍 Get user's group
-                cur.execute(
-                    """
-                    SELECT g.group_name
-                    FROM users u
-                    JOIN group_s g ON u.group_id = g.group_id
-                    WHERE u.user_id = %s
-                """,
-                    (str(uid),),
-                )
-
-                result = cur.fetchone()
-
-                if not result:
-                    QMessageBox.warning(self, "Error", "User group not found.")
-                    return
-
-                # ⚠️ Handle tuple vs dict cursor
-                group_name = result[
-                    "group_name"
-                ]  # change to result["group_name"] if using DictCursor
-
-                # 🚫 Block Admin deletion
-                if group_name.strip().lower() == "admin":
-                    QMessageBox.warning(
-                        self,
-                        "Not Allowed",
-                        f"User '{uname}' belongs to Admin group and cannot be deleted.",
-                    )
-                    return
-
-                # ✅ Confirm AFTER validation
-                confirm = QMessageBox.question(
-                    self,
-                    "Confirm Delete",
-                    f"Are you sure you want to delete user '{uname}'?",
-                    QMessageBox.Yes | QMessageBox.No,
-                )
-                if confirm == QMessageBox.No:
-                    return
-
-                # 🗑 Delete
-                cur.execute("DELETE FROM user_saccos WHERE user_id=%s", (uid,))
-                cur.execute("DELETE FROM users WHERE TRIM(user_id) = %s", (uid,))
-                conn.commit()
-
-            QMessageBox.information(
-                self, "Deleted", f"User '{uname}' deleted successfully."
-            )
-
-        except Exception as e:
-            print("FULL ERROR:")
-            traceback.print_exc()
-            QMessageBox.critical(self, "Error", f"Failed to delete user:\n{e}")
-        finally:
-            conn.close()
-
-        self.reload_users()
-
-    def reload_users(self):
-        conn = get_master_connection()
-
-        try:
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                cur.execute("""
-                    SELECT 
-                        u.user_id,
-                        u.username,
-                        u.status,
-                        g.group_name
-                    FROM users u
-                    LEFT JOIN group_s g ON u.group_id = g.group_id
-                    ORDER BY u.username
-                """)
-
-                self.cached_users = cur.fetchall()
-
-            self._populate_users(self.cached_users)
-
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to reload users:\n{e}")
-
-        finally:
-            conn.close()
-
-    def _populate_users(self, users):
-        self.users_in_group_table.setRowCount(0)
-
-        for r in users:
-            row = self.users_in_group_table.rowCount()
-            self.users_in_group_table.insertRow(row)
-
-            item_user = QTableWidgetItem(r["username"])
-            item_user.setData(Qt.UserRole, r["user_id"])
-            item_user.setFlags(item_user.flags() & ~Qt.ItemIsEditable)
-            self.users_in_group_table.setItem(row, 0, item_user)
-
-            combo_group = QComboBox()
-            combo_group.addItems(
-                list(set(u["group_name"] for u in users if u["group_name"]))
-            )
-            combo_group.setCurrentText(r["group_name"] or "")
-            self.users_in_group_table.setCellWidget(row, 1, combo_group)
-
-            combo_status = QComboBox()
-            combo_status.addItems(["Active", "Dormant"])
-            combo_status.setCurrentText(r["status"])
-            self.users_in_group_table.setCellWidget(row, 2, combo_status)
-
-    def mark_edited_cell(self, item):
-        """Highlight edited text cells."""
-        item.setBackground(QColor("#fff3b0"))  # light yellow
-
-    def save_user_changes(self):
-        """Save the edited username, group, and status for the selected user."""
-        row = self.users_in_group_table.currentRow()
-        if row < 0:
-            QMessageBox.warning(self, "No Selection", "Please select a user to update.")
-            return
-
-        username_item = self.users_in_group_table.item(row, 0)
-        uid = username_item.data(Qt.UserRole)
-        new_username = username_item.text().strip()
-
-        # Get the dropdown widgets
-        group_combo = self.users_in_group_table.cellWidget(row, 1)
-        status_combo = self.users_in_group_table.cellWidget(row, 2)
-        new_group_name = group_combo.currentText().strip()
-        new_status = status_combo.currentText().strip()
-
-        if not new_username:
-            QMessageBox.warning(self, "Missing Username", "Username cannot be empty.")
-            return
-
-        # Get the group_id for the selected group_name
-        conn = get_master_connection()
-        try:
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                cur.execute(
-                    "SELECT group_id FROM group_s WHERE group_name=%s",
-                    (new_group_name,),
-                )
-                row_group = cur.fetchone()
-                if not row_group:
-                    QMessageBox.warning(
-                        self, "Error", f"Group '{new_group_name}' not found."
-                    )
-                    return
-                new_group_id = row_group["group_id"]
-
-                # Update the user
-                cur.execute(
-                    "UPDATE users SET username=%s, group_id=%s, status=%s WHERE user_id=%s",
-                    (new_username, new_group_id, new_status, uid),
-                )
-                conn.commit()
-
-            if QMessageBox.question(self, "Confirm", "Save changes?") == QMessageBox.No:
-                return
-
-            QMessageBox.information(
-                self, "Success", f"User '{new_username}' updated successfully."
-            )
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Failed to update user:\n{e}")
-        finally:
-            conn.close()
-
-        # Reload the table to reflect changes
-        self.reload_users()
-
-    def load_group_combo(self):
-        self.group_combo.clear()
-
-        conn = get_master_connection()
-        with conn.cursor() as cur:
-            cur.execute("SELECT group_name FROM group_s ORDER BY group_name")
-            rows = cur.fetchall()
-
-        conn.close()
-
-        for r in rows:
-            self.group_combo.addItem(r["group_name"])
-
-    def handle_perm_edit(self, row, col):
-        # Optional: handle inline updates if needed later
-        pass
+    # ========================================================
+    # SAVE GROUP PERMISSIONS
+    # ========================================================
 
     def save_group_changes(self):
-        """Save edited group permissions."""
-        conn = get_master_connection()
+
+        groups = []
+        permission_values = {}
+
+        table = self.groups_available_table
+
+        # ----------------------------------------------------
+        # Collect groups
+        # ----------------------------------------------------
+
+        for row in range(table.rowCount()):
+
+            group_id = int(table.item(row, 0).text())
+
+            description_item = table.item(row, 2)
+
+            description = description_item.text() if description_item else ""
+
+            groups.append(
+                {
+                    "group_id": group_id,
+                    "description": description,
+                }
+            )
+
+        # ----------------------------------------------------
+        # Collect permission values
+        # ----------------------------------------------------
+
+        for permission_index, permission in enumerate(self.permissions):
+
+            column = 3 + permission_index
+
+            # We save the UI element only once
+            ui_element = permission.get("ui_element") or ""
+
+            # The value can differ by group
+            for row in range(table.rowCount()):
+
+                group_id = int(table.item(row, 0).text())
+
+                combo = table.cellWidget(row, column)
+
+                allowed = combo.currentText() == "YES" if combo else False
+
+                permission_values[(group_id, permission["perm_id"])] = {
+                    "perm_id": permission["perm_id"],
+                    "ui_element": ui_element,
+                    "allowed": allowed,
+                }
+
+        # ----------------------------------------------------
+        # Convert to service format
+        # ----------------------------------------------------
+
+        permission_rows = []
+
+        for permission in self.permissions:
+
+            permission_rows.append(
+                {
+                    "perm_id": permission["perm_id"],
+                    "ui_element": permission.get("ui_element") or "",
+                    "allowed": False,
+                }
+            )
+
         try:
-            with conn.cursor() as cur:
-                # Fetch all permissions
-                cur.execute(
-                    "SELECT perm_id, perm_name FROM permissions ORDER BY perm_id"
-                )
-                perms = cur.fetchall()
 
-                for row in range(self.groups_available_table.rowCount()):
-                    gid = int(self.groups_available_table.item(row, 0).text())
-                    description = self.groups_available_table.item(row, 2).text()
+            # Update group descriptions and
+            # permissions individually.
+            for group in groups:
 
-                    # Update description
-                    cur.execute(
-                        "UPDATE group_s SET description=%s WHERE group_id=%s",
-                        (description, gid),
+                group_permissions = []
+
+                for permission in self.permissions:
+
+                    key = (group["group_id"], permission["perm_id"])
+
+                    value = permission_values.get(key)
+
+                    group_permissions.append(
+                        {
+                            "perm_id": permission["perm_id"],
+                            "ui_element": permission.get("ui_element") or "",
+                            "allowed": value["allowed"] if value else False,
+                        }
                     )
 
-                    # Update permissions
-                    for i, p in enumerate(perms):
-                        base = 3 + (i * 2)
+                UserService.save_group_permissions([group], group_permissions)
 
-                        combo = self.groups_available_table.cellWidget(row, base)
-
-                        if combo is None:
-                            allowed = 0
-                        else:
-                            allowed = 1 if combo.currentText() == "YES" else 0
-
-                        ui_item = self.groups_available_table.item(row, base + 1)
-                        ui_element = ui_item.text() if ui_item else ""
-
-                        # update permissions table (NEW)
-                        cur.execute(
-                            """
-                            UPDATE permissions
-                            SET ui_element=%s
-                            WHERE perm_id=%s
-                        """,
-                            (ui_element, p["perm_id"]),
-                        )
-
-                        # update group permissions
-                        cur.execute(
-                            """
-                            INSERT INTO group_permissions (group_id, perm_id, allowed)
-                            VALUES (%s, %s, %s)
-                            ON DUPLICATE KEY UPDATE allowed=%s
-                        """,
-                            (gid, p["perm_id"], allowed, allowed),
-                        )
-
-                conn.commit()
             QMessageBox.information(
                 self, "Saved", "Group permissions updated successfully."
             )
+
+            self.reload_management_data()
+
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not save changes:\n{e}")
-        finally:
-            conn.close()
 
-    def filter_users(self, text):
-        """Filter the Users in Group table by username or group."""
-        text = text.lower()
-        for row in range(self.users_in_group_table.rowCount()):
-            username_item = self.users_in_group_table.item(row, 0)
-            group_combo = self.users_in_group_table.cellWidget(row, 1)
-            username = username_item.text().lower()
-            group = group_combo.currentText().lower()
-            # Show row if username or group matches search text
-            match = text in username or text in group
-            self.users_in_group_table.setRowHidden(row, not match)
-
-    def delete_group(self):
-        """Delete selected group."""
-        row = self.groups_available_table.currentRow()
-        if row < 0:
-            QMessageBox.warning(
-                self, "No Selection", "Please select a group to delete."
+            QMessageBox.critical(
+                self, "Error", f"Could not save group permissions:\n\n{e}"
             )
-            return
 
-        gid = self.groups_available_table.item(row, 0).text()
-        gname = self.groups_available_table.item(row, 1).text()
+    # ========================================================
+    # REFRESH EVERYTHING
+    # ========================================================
 
-        if (
-            QMessageBox.question(
-                self,
-                "Confirm Delete",
-                f"Are you sure you want to delete group '{gname}'?",
-                QMessageBox.Yes | QMessageBox.No,
-            )
-            == QMessageBox.No
-        ):
-            return
+    def reload_management_data(self):
 
-        conn = get_master_connection()
         try:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM group_s WHERE group_id=%s", (gid,))
-                conn.commit()
-            QMessageBox.information(self, "Deleted", f"Group '{gname}' removed.")
+
+            data = UserService.load_startup_data()
+
+            self.cached_users = data["users"]
+            self.groups = data["groups"]
+            self.permissions = data["perms"]
+            self.group_permissions = data["gp_map"]
+
             self.load_group_combo()
-            self._populate_groups()
+
+            self._populate_users(self.cached_users)
+
+            self._populate_groups(self.groups, self.permissions, self.group_permissions)
+
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not delete group:\n{e}")
-        finally:
-            conn.close()
 
-
-class PermissionDialog(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        self.setWindowTitle("Add Permission")
-
-        layout = QVBoxLayout(self)
-
-        # Permission name
-        self.name_input = QLineEdit()
-        self.name_input.setPlaceholderText("Permission name (e.g Create Group)")
-
-        # UI type
-        self.ui_type_combo = QComboBox()
-        self.ui_type_combo.addItems(["Button", "Tab", "Window", "Widget"])
-
-        # UI key (IMPORTANT: must match ui_registry keys)
-        self.ui_key_input = QLineEdit()
-        self.ui_key_input.setPlaceholderText("UI key (e.g create_grp)")
-
-        # Category (optional grouping)
-        self.category_input = QLineEdit()
-        self.category_input.setPlaceholderText("Category (e.g admin, users, loans)")
-
-        layout.addWidget(QLabel("Permission Name"))
-        layout.addWidget(self.name_input)
-
-        layout.addWidget(QLabel("UI Type"))
-        layout.addWidget(self.ui_type_combo)
-
-        layout.addWidget(QLabel("UI Key"))
-        layout.addWidget(self.ui_key_input)
-
-        layout.addWidget(QLabel("Category"))
-        layout.addWidget(self.category_input)
-
-        btns = QHBoxLayout()
-        ok = QPushButton("Save")
-        cancel = QPushButton("Cancel")
-
-        ok.clicked.connect(self.accept)
-        cancel.clicked.connect(self.reject)
-
-        btns.addWidget(cancel)
-        btns.addWidget(ok)
-
-        layout.addLayout(btns)
-
-    def get_data(self):
-        return {
-            "name": self.name_input.text().strip(),
-            "ui_type": self.ui_type_combo.currentText(),
-            "ui_key": self.ui_key_input.text().strip(),
-            "category": self.category_input.text().strip(),
-        }
+            QMessageBox.critical(
+                self, "Refresh Error", f"Failed to refresh data:\n\n{e}"
+            )

@@ -10,198 +10,362 @@ from PyQt5.QtWidgets import (
     QStackedWidget,
     QPushButton,
 )
-import pymysql
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
-from db_connection_b2k import get_master_connection, get_connection
-from PyQt5.QtGui import QIcon
-from PyQt5.QtCore import QThread
-from ui.users.users_page import UserDatabase
+
+from PyQt5.QtCore import QThread, pyqtSignal, QTimer
+
+from services.user_service import UserService
+
+# =========================================================
+# LOAD USER WORKER
+# =========================================================
 
 
 class LoadUserWorker(QThread):
+
     data_loaded = pyqtSignal(dict)
+    load_error = pyqtSignal(str)
 
     def __init__(self, user_id):
         super().__init__()
+
         self.user_id = user_id
 
     def run(self):
-        conn = get_master_connection()
+
         try:
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                cur.execute(
-                    "SELECT full_name, email FROM users WHERE user_id=%s",
-                    (self.user_id,),
-                )
-                result = cur.fetchone() or {}
-                self.data_loaded.emit(result)
-        finally:
-            conn.close()
+
+            user = UserService.get_user_profile(self.user_id)
+
+            if not user:
+                raise ValueError("User profile was not found.")
+
+            self.data_loaded.emit(user)
+
+        except Exception as e:
+
+            self.load_error.emit(str(e))
+
+
+# =========================================================
+# USER PROFILE WINDOW
+# =========================================================
 
 
 class UserProfileWindow(QMainWindow):
-    """Window for current user to edit info and change password."""
+    """
+    Window for the currently logged-in user.
+
+    Responsibilities:
+        - Display user profile
+        - Update full name and email
+        - Change password
+
+    Database access is handled completely by UserService.
+    """
 
     def __init__(self, parent=None, current_user=None):
+
         super().__init__(parent)
-        self.current_user = current_user
+
+        self.current_user = current_user or {}
+
         self.user_id = self.current_user.get("user_id")
-        # self.db = UserDatabase()             # ✅ fix
-        self.db = None
+
+        if not self.user_id:
+            raise ValueError("Current user ID was not provided.")
 
         self.setWindowTitle("User Profile")
+
         self.setFixedSize(450, 350)
+
         self.setup_ui()
+
         QTimer.singleShot(0, self.start_loading_user_info)
 
+    # =====================================================
+    # UI
+    # =====================================================
+
     def setup_ui(self):
+
         central = QWidget()
+
         self.setCentralWidget(central)
+
         main_layout = QVBoxLayout(central)
 
-        # --- Top toolbar with icon buttons ---
+        # =================================================
+        # TOOLBAR
+        # =================================================
+
         toolbar_layout = QHBoxLayout()
+
         self.edit_info_btn = QPushButton("📝 Edit Info")
+
         self.change_pwd_btn = QPushButton("🔑 Change Password")
+
         toolbar_layout.addWidget(self.edit_info_btn)
+
         toolbar_layout.addWidget(self.change_pwd_btn)
+
         toolbar_layout.addStretch()
+
         main_layout.addLayout(toolbar_layout)
 
-        # --- Stacked widget ---
+        # =================================================
+        # STACK
+        # =================================================
+
         self.stack = QStackedWidget()
+
         main_layout.addWidget(self.stack)
 
-        # --- Page 0: Edit Member Info ---
+        # =================================================
+        # PAGE 1 - PROFILE
+        # =================================================
+
         self.page_edit = QWidget()
+
         form_layout = QFormLayout()
-        self.username_label = QLabel(f"Username: {self.current_user['username']}")
-        self.name_input = QLineEdit(self.current_user.get("name", ""))
-        self.email_input = QLineEdit(self.current_user.get("email", ""))
+
+        self.username_label = QLabel(self.current_user.get("username", ""))
+
+        self.name_input = QLineEdit()
+
+        self.email_input = QLineEdit()
+
         form_layout.addRow("Username:", self.username_label)
+
         form_layout.addRow("Full Name:", self.name_input)
+
         form_layout.addRow("Email:", self.email_input)
+
         self.save_info_btn = QPushButton("💾 Save Info")
+
         form_layout.addRow(self.save_info_btn)
+
         self.page_edit.setLayout(form_layout)
+
         self.stack.addWidget(self.page_edit)
 
-        # --- Page 1: Change Password ---
+        # =================================================
+        # PAGE 2 - PASSWORD
+        # =================================================
+
         self.page_pwd = QWidget()
+
         pwd_layout = QFormLayout()
+
         self.current_pwd_input = QLineEdit()
+
         self.current_pwd_input.setEchoMode(QLineEdit.Password)
+
         self.new_pwd_input = QLineEdit()
+
         self.new_pwd_input.setEchoMode(QLineEdit.Password)
+
         self.confirm_pwd_input = QLineEdit()
+
         self.confirm_pwd_input.setEchoMode(QLineEdit.Password)
+
         pwd_layout.addRow("Current Password:", self.current_pwd_input)
+
         pwd_layout.addRow("New Password:", self.new_pwd_input)
+
         pwd_layout.addRow("Confirm Password:", self.confirm_pwd_input)
+
         self.save_pwd_btn = QPushButton("🔑 Update Password")
+
         pwd_layout.addRow(self.save_pwd_btn)
+
         self.page_pwd.setLayout(pwd_layout)
+
         self.stack.addWidget(self.page_pwd)
 
-        # --- Connections ---
+        # =================================================
+        # SIGNALS
+        # =================================================
+
         self.edit_info_btn.clicked.connect(
             lambda: self.stack.setCurrentWidget(self.page_edit)
         )
+
         self.change_pwd_btn.clicked.connect(
             lambda: self.stack.setCurrentWidget(self.page_pwd)
         )
-        self.save_info_btn.clicked.connect(self.save_member_info)
+
+        self.save_info_btn.clicked.connect(self.save_user_info)
+
         self.save_pwd_btn.clicked.connect(self.change_password)
 
-    def get_db(self):
-        if self.db is None:
-            self.db = UserDatabase()
-        return self.db
+    # =====================================================
+    # LOAD USER
+    # =====================================================
 
     def start_loading_user_info(self):
+
+        self.setEnabled(False)
+
         self.worker = LoadUserWorker(self.user_id)
+
         self.worker.data_loaded.connect(self.on_user_data_loaded)
+
+        self.worker.load_error.connect(self.on_user_load_error)
+
         self.worker.start()
 
-    def on_user_data_loaded(self, member):
-        self.name_input.setText(member.get("full_name", ""))
-        self.email_input.setText(member.get("email", ""))
+    # =====================================================
+    # USER LOADED
+    # =====================================================
 
-    def save_member_info(self):
-        """Save edited member info."""
+    def on_user_data_loaded(self, user):
+
+        self.name_input.setText(user.get("full_name", "") or "")
+
+        self.email_input.setText(user.get("email", "") or "")
+
+        # Keep current user information synchronized
+        self.current_user.update(user)
+
+        self.setEnabled(True)
+
+    # =====================================================
+    # LOAD ERROR
+    # =====================================================
+
+    def on_user_load_error(self, error):
+
+        self.setEnabled(True)
+
+        QMessageBox.critical(
+            self, "Profile Error", f"Failed to load user profile:\n\n{error}"
+        )
+
+    # =====================================================
+    # SAVE USER INFORMATION
+    # =====================================================
+
+    def save_user_info(self):
+
         name = self.name_input.text().strip()
+
         email = self.email_input.text().strip()
-        if not name or not email:
-            QMessageBox.warning(self, "Input Error", "Name and email cannot be empty.")
+
+        if not name:
+
+            QMessageBox.warning(self, "Input Error", "Full name is required.")
+
             return
-        conn = get_master_connection()
+
+        if not email:
+
+            QMessageBox.warning(self, "Input Error", "Email is required.")
+
+            return
+
         try:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    UPDATE users
-                    SET full_name=%s, email=%s
-                    WHERE user_id=%s
-                """,
-                    (name, email, self.user_id),
-                )
-                conn.commit()
-            QMessageBox.information(
-                self, "Success", "Information updated successfully."
+
+            UserService.update_user_profile(
+                user_id=self.user_id, full_name=name, email=email
             )
-        finally:
-            conn.close()
+
+            # Update local session information
+            self.current_user["full_name"] = name
+
+            self.current_user["name"] = name
+
+            self.current_user["email"] = email
+
+            QMessageBox.information(
+                self, "Success", "Your information was updated successfully."
+            )
+
+        except Exception as e:
+
+            QMessageBox.critical(
+                self, "Update Error", f"Failed to update information:\n\n{e}"
+            )
+
+    # =====================================================
+    # CHANGE PASSWORD
+    # =====================================================
 
     def change_password(self):
-        """Allow current user to change their own password."""
+
         current = self.current_pwd_input.text().strip()
+
         new_pwd = self.new_pwd_input.text().strip()
+
         confirm = self.confirm_pwd_input.text().strip()
 
-        if not current or not new_pwd or not confirm:
-            QMessageBox.warning(self, "Input Error", "All fields are required.")
+        # -------------------------------------------------
+        # Required fields
+        # -------------------------------------------------
+
+        if not current:
+
+            QMessageBox.warning(self, "Input Error", "Current password is required.")
+
             return
-        if new_pwd != confirm:
-            QMessageBox.warning(self, "Mismatch", "New passwords do not match.")
+
+        if not new_pwd:
+
+            QMessageBox.warning(self, "Input Error", "New password is required.")
+
             return
-        if len(new_pwd) < 8 or not any(c.isdigit() for c in new_pwd):
+
+        if not confirm:
+
             QMessageBox.warning(
-                self,
-                "Invalid Password",
-                "Password must be 8+ characters and include a number.",
+                self, "Input Error", "Please confirm your new password."
             )
+
             return
 
-        conn = get_master_connection()
-        try:
-            with conn.cursor(pymysql.cursors.DictCursor) as cur:
-                cur.execute(
-                    "SELECT password_hash FROM users WHERE user_id=%s", (self.user_id,)
-                )
-                user = cur.fetchone()
-                if not user:
-                    QMessageBox.warning(self, "Error", "User not found.")
-                    return
-                if not self.db.verify_password(current, user["password_hash"]):
-                    QMessageBox.warning(self, "Error", "Current password is incorrect.")
-                    return
+        # -------------------------------------------------
+        # Password match
+        # -------------------------------------------------
 
-                # Update password
-                hashed = self.db.hash_password(new_pwd)
-                cur.execute(
-                    """
-                    UPDATE users
-                    SET password_hash=%s, must_change_pwd=0
-                    WHERE user_id=%s
-                """,
-                    (hashed, self.user_id),
-                )
-                conn.commit()
-                QMessageBox.information(
-                    self, "Success", "Password updated successfully."
-                )
-                self.current_pwd_input.clear()
-                self.new_pwd_input.clear()
-                self.confirm_pwd_input.clear()
-        finally:
-            conn.close()
+        if new_pwd != confirm:
+
+            QMessageBox.warning(
+                self, "Password Mismatch", "New passwords do not match."
+            )
+
+            return
+
+        # -------------------------------------------------
+        # Password validation
+        # -------------------------------------------------
+
+        if len(new_pwd) < 8:
+
+            QMessageBox.warning(
+                self, "Invalid Password", "Password must be at least 8 characters."
+            )
+
+            return
+
+        if not any(char.isdigit() for char in new_pwd):
+
+            QMessageBox.warning(
+                self, "Invalid Password", "Password must contain at least one number."
+            )
+
+            return
+
+        try:
+
+            UserService.change_password(
+                user_id=self.user_id, current_password=current, new_password=new_pwd
+            )
+
+            QMessageBox.information(self, "Success", "Password updated successfully.")
+
+            self.current_pwd_input.clear()
+            self.new_pwd_input.clear()
+            self.confirm_pwd_input.clear()
+
+        except Exception as e:
+
+            QMessageBox.warning(self, "Password Error", str(e))

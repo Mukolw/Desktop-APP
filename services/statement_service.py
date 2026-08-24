@@ -541,7 +541,7 @@ def print_statement(self):
             # --- Preview UI Logic (Remains unchanged) ---
             preview_dialog = QDialog(self)
             preview_dialog.setWindowTitle("Member Statement Preview")
-            preview_dialog.resize(800, 600)
+            preview_dialog.resize(400, 300)
 
             layout = QVBoxLayout(preview_dialog)
             viewer = QWebEngineView()

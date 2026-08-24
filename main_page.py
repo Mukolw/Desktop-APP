@@ -1,4 +1,3 @@
-from PyQt5 import sip
 from PyQt5.QtWidgets import (
     QMainWindow,
     QMdiArea,
@@ -88,7 +87,7 @@ class MainWindow(QMainWindow):
 
         self.current_database = None
         self.sacco_manager = None
-        self.setWindowTitle("SACCO System")
+        self.setWindowTitle("JENGACODE")
         self.resize(1700, 1000)
 
         self.mdi_area = QMdiArea()
@@ -146,7 +145,7 @@ class MainWindow(QMainWindow):
             self.sacco_manager.load_sacco(sacco_name)
 
         # Update title immediately
-        self.setWindowTitle(f"SACCO System - {sacco_name or 'Unknown'}")
+        self.setWindowTitle(f"JENGACODE - {sacco_name or 'Unknown'}")
 
     def get_sacco_name(self, database_name):
         # 🔥 1. Check cache first (instant)
@@ -191,13 +190,13 @@ class MainWindow(QMainWindow):
             conn.close()
 
             if row:
-                self.setWindowTitle(f"SACCO System - {row['sacco_name']}")
+                self.setWindowTitle(f"JENGACODE - {row['sacco_name']}")
             else:
-                self.setWindowTitle("SACCO System - Unknown Database")
+                self.setWindowTitle("JENGACODE - Unknown Database")
 
         except Exception as e:
             print(f"Title Load Error (Offline?): {e}")
-            self.setWindowTitle("SACCO System (OFFLINE)")
+            self.setWindowTitle("JENGACODE (OFFLINE)")
 
     def apply_privileges(self):
         perms = self.current_user.get("permissions", {})

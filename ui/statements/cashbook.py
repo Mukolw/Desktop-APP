@@ -753,7 +753,7 @@ class CashbookReport(QWidget):
         # --- PREVIEW UI DIALOG ---
         preview_dialog = QDialog(self)
         preview_dialog.setWindowTitle("Cashbook Preview")
-        preview_dialog.resize(800, 600)
+        preview_dialog.resize(400, 300)
 
         layout = QVBoxLayout(preview_dialog)
         viewer = QWebEngineView()

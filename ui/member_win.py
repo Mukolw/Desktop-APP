@@ -550,9 +550,12 @@ class MemberWindow(QMainWindow):
         self.startup_worker.start()
 
     def on_startup_loaded(self, data):
-        self.member_map = data["members"]
+        self.member_map = data.get("members", {})
 
-        for ledger in data["ledgers"]:
-            self.debit_account_combo.addItem(ledger)
+        # Populate member dropdown instead of debit account combo
+        self.member_select.clear()
+        for name, sno in self.member_map.items():
+            self.member_select.addItem(name, userData=sno)
 
+        self.member_select.setEnabled(True)
         self.setEnabled(True)
